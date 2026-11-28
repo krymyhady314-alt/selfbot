@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "2.9.3", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "2.9.4", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
@@ -184,16 +184,42 @@ async def to_list(res, timeout: float = 14.0) -> list:
     try: return list(res)
     except Exception: return []
 
+def extract_all_uids(obj) -> set[str]:
+    out = set()
+    if obj is None: return out
+    if isinstance(obj, (int, str)):
+        s = str(obj).strip()
+        if s and s != "0" and not s.startswith(("-", "g0", "c0")): out.add(s)
+        return out
+    if isinstance(obj, dict):
+        if obj.get("user") is not None: out.update(extract_all_uids(obj["user"]))
+        for k in ("member_guid", "user_guid", "user_id", "id", "guid", "peer_id"):
+            v = obj.get(k)
+            if v is not None:
+                s = str(v).strip()
+                if s and s != "0" and not s.startswith(("-", "g0", "c0")): out.add(s)
+        return out
+    u = getattr(obj, "user", None)
+    if u is not None: out.update(extract_all_uids(u))
+    for k in ("member_guid", "user_guid", "user_id", "id", "guid", "peer_id"):
+        v = getattr(obj, k, None)
+        if v is not None:
+            if isinstance(v, (int, str)):
+                s = str(v).strip()
+                if s and s != "0" and not s.startswith(("-", "g0", "c0")): out.add(s)
+            else:
+                out.update(extract_all_uids(v))
+    return out
+
 def extract_uid(obj) -> str:
     if obj is None: return ""
     if isinstance(obj, (int, str)):
         s = str(obj).strip()
-        return s if s and not s.startswith(("-", "g0", "c0")) else ""
+        return s if s and s != "0" and not s.startswith(("-", "g0", "c0")) else ""
     if isinstance(obj, dict):
         for k in ("member_guid", "user_guid", "user_id", "id", "guid", "peer_id"):
             if obj.get(k): return str(obj[k]).strip()
-        if "user" in obj:
-            return extract_uid(obj["user"])
+        if "user" in obj: return extract_uid(obj["user"])
         return ""
     u = getattr(obj, "user", None)
     if u is not None:
@@ -204,11 +230,23 @@ def extract_uid(obj) -> str:
         if v is not None:
             if isinstance(v, (int, str)):
                 s = str(v).strip()
-                if s and not s.startswith(("-", "g0", "c0")): return s
+                if s and s != "0" and not s.startswith(("-", "g0", "c0")): return s
             else:
                 r = extract_uid(v)
                 if r: return r
     return ""
+
+def is_self_obj(obj, my_ids: set[str]) -> bool:
+    if obj is None or not my_ids: return True
+    if not isinstance(obj, (int, str, dict)):
+        if getattr(obj, "is_self", False): return True
+        u = getattr(obj, "user", None)
+        if u is not None and getattr(u, "is_self", False): return True
+    elif isinstance(obj, dict):
+        if obj.get("is_self") or (isinstance(obj.get("user"), dict) and obj["user"].get("is_self")): return True
+    uids = extract_all_uids(obj)
+    if not uids or any(x in ("0", "-1", "me", "self") for x in uids): return True
+    return bool(uids & my_ids)
 
 def is_perm_denied(err_str: str) -> bool:
     low = (err_str or "").lower()
@@ -272,7 +310,7 @@ async def main(page: ft.Page):
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
 
     st = {
-        "client": None, "me_id": None, "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
+        "client": None, "my_ids": set(), "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
         "last_clock_min": "", "last_clock_sync_str": "هنوز آپدیت نشده", "last_net_ok": 0.0, "last_rec_ts": 0.0,
         "active_tab": "chats", "chat_filter": "all", "dialogs": [], "dialogs_loading": True,
         "selected_targets": {}, "active_target": "", "recent_messages": [], "reply_to_id": None, "reply_to_preview": "", "reply_chat_id": "",
@@ -306,14 +344,19 @@ async def main(page: ft.Page):
         if st["client"] is None: st["client"] = create_splus_client()
         return st["client"]
 
-    async def get_my_id(c) -> str:
-        if st["me_id"]: return st["me_id"]
-        try:
-            me = await asyncio.wait_for(c.get_me(), timeout=7.0)
-            uid = getattr(me, "id", None) or getattr(me, "user_id", None) or getattr(me, "guid", None)
-            if uid is not None: st["me_id"] = str(uid)
-        except Exception: pass
-        return st["me_id"] or ""
+    async def get_my_ids(c) -> set[str]:
+        if st["my_ids"]: return st["my_ids"]
+        for _ in range(3):
+            try:
+                me = await asyncio.wait_for(c.get_me(), timeout=7.0)
+                if me is not None:
+                    ids = extract_all_uids(me)
+                    if ids:
+                        st["my_ids"] = ids
+                        return ids
+            except Exception:
+                await asyncio.sleep(0.2)
+        return st["my_ids"]
 
     async def ensure_online(c, reset: bool = False) -> bool:
         async with rec_lock:
@@ -405,7 +448,9 @@ async def main(page: ft.Page):
                 except Exception: pass
         return []
 
-    async def get_group_members(c, raw_cid: str, my_id: str) -> tuple[list, list]:
+    async def get_group_members(c, raw_cid: str, my_ids: set[str]) -> tuple[list, list]:
+        if not my_ids:
+            raise RuntimeError("شناسه اکانت شما دریافت نشد؛ برای جلوگیری از لفت خوردن عملیات متوقف شد.")
         cands = await get_peer_candidates(c, raw_cid)
         raw_users = []
 
@@ -479,16 +524,17 @@ async def main(page: ft.Page):
         info = st["dialog_entities"].get(raw_cid, {})
         raw_gid = str(info.get("raw_id") or "")
         pos_gid = raw_cid[4:] if (raw_cid.startswith("-100") and raw_cid[4:].isdigit()) else ""
-        skip_ids = {my_id, raw_cid, raw_gid, pos_gid}
+        skip_ids = set(my_ids) | {raw_cid, raw_gid, pos_gid, "0", "-1"}
 
         members, seen = [], set()
         for u in raw_users:
-            uid_str = extract_uid(u)
-            if not uid_str or uid_str in skip_ids or uid_str in seen: continue
+            if is_self_obj(u, my_ids): continue
+            u_ids = extract_all_uids(u)
+            if not u_ids or (u_ids & skip_ids) or (u_ids & seen): continue
             part = getattr(u, "participant", None) if not isinstance(u, dict) else None
             if part and (getattr(part, "is_creator", False) or "creator" in type(part).__name__.lower()):
                 continue
-            seen.add(uid_str)
+            seen.update(u_ids)
             user_obj = (getattr(u, "user", None) or u) if not isinstance(u, dict) else u
             members.append(user_obj)
 
@@ -497,11 +543,14 @@ async def main(page: ft.Page):
                 recent = await get_msgs_list(c, p_cand, 100)
                 if not recent: continue
                 for m in recent:
-                    if getattr(m, "post", False): continue
+                    if getattr(m, "post", False) or getattr(m, "out", False): continue
                     snd = getattr(m, "sender", None)
-                    uid_str = extract_uid(snd) or extract_uid(getattr(m, "sender_id", None)) or extract_uid(getattr(m, "from_id", None))
-                    if not uid_str or uid_str in skip_ids or uid_str in seen: continue
-                    seen.add(uid_str)
+                    cand_target = snd if snd is not None else (getattr(m, "sender_id", None) or getattr(m, "from_id", None))
+                    if is_self_obj(cand_target, my_ids): continue
+                    u_ids = extract_all_uids(cand_target)
+                    if not u_ids or (u_ids & skip_ids) or (u_ids & seen): continue
+                    seen.update(u_ids)
+                    uid_str = extract_uid(cand_target)
                     members.append(snd if snd is not None else (int(uid_str) if uid_str.isdigit() else uid_str))
                 if members: break
 
@@ -601,7 +650,9 @@ async def main(page: ft.Page):
     async def after_lic():
         try:
             c = get_client(); await c.connect(); boost_sqlite_session(c); st["last_net_ok"] = time.monotonic()
-            if await c.is_user_authorized(): await start_bg(c); show_dashboard(); return
+            if await c.is_user_authorized():
+                await get_my_ids(c)
+                await start_bg(c); show_dashboard(); return
         except Exception: pass
         show_phone()
 
@@ -664,7 +715,7 @@ async def main(page: ft.Page):
                 else:
                     try: await (c.sign_in(phone=st["phone"], code=code, phone_code_hash=st["hash"]) if st["hash"] else c.sign_in(st["phone"], code))
                     except TypeError: await c.sign_in(st["phone"], code)
-                btn.disabled = False; boost_sqlite_session(c); await start_bg(c); show_dashboard()
+                btn.disabled = False; boost_sqlite_session(c); await get_my_ids(c); await start_bg(c); show_dashboard()
             except Exception as ex:
                 btn.disabled = False
                 if "password" in str(ex).lower() or "2fa" in str(ex).lower(): st["need_2fa"], pw.visible = True, True; inf.value, inf.color = "رمز دومرحله‌ای را وارد کنید.", "#F59E0B"
@@ -981,7 +1032,7 @@ async def main(page: ft.Page):
             return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("🚀 ارسال توربو فوق‌سریع", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mi, ft.Row(spacing=5, controls=[ci, tri, di]), al_c, rh_c, tbtn, stat]))
 
         # ==========================================
-        # تب ۴: ریم کامل ممبرهای گپ (۰ ثانیه یکجا)
+        # تب ۴: ریم کامل ممبرهای گپ (۰ ثانیه + ضدلفت)
         # ==========================================
         def build_kick_all():
             nonlocal on_dlg_cb
@@ -1005,8 +1056,8 @@ async def main(page: ft.Page):
                 safe_up()
                 try:
                     await ensure_online(c, False)
-                    my_id = await get_my_id(c)
-                    members, cands = await get_group_members(c, cid, my_id)
+                    my_ids = await get_my_ids(c)
+                    members, cands = await get_group_members(c, cid, my_ids)
                     st["kick_has_perm"] = True
                     st["kick_members_count"] = len(members)
                     st["kick_cached_cid"] = cid
@@ -1067,14 +1118,19 @@ async def main(page: ft.Page):
 
                 try:
                     await ensure_online(c, False)
+                    my_ids = await get_my_ids(c)
+                    if not my_ids:
+                        set_ks("❌ خطا در شناسایی اکانت شما؛ عملیات برای جلوگیری از لفت متوقف شد.", RED_NEON)
+                        return
+
                     if st["kick_cached_cid"] == cid and st["kick_cached_members"]:
-                        members = list(st["kick_cached_members"])
+                        raw_list = list(st["kick_cached_members"])
                         peer_cands = list(st["kick_cached_peers"])
                     else:
-                        my_id = await get_my_id(c)
                         set_ks(f"⏳ در حال دریافت لیست ممبرهای «{title}»...", "#F59E0B")
-                        members, peer_cands = await get_group_members(c, cid, my_id)
+                        raw_list, peer_cands = await get_group_members(c, cid, my_ids)
 
+                    members = [m for m in raw_list if not is_self_obj(m, my_ids)]
                     total = len(members)
                     if total == 0:
                         set_ks("⚠️ ممبری برای ریم یافت نشد.", "#F59E0B")
@@ -1086,8 +1142,14 @@ async def main(page: ft.Page):
                     async def kick_fast(user_obj):
                         if not st["kick_running"] or box["no_perm"]:
                             return
+                        if is_self_obj(user_obj, my_ids):
+                            box["skipped"] += 1
+                            return
                         uid_str = extract_uid(user_obj)
-                        uid_val = int(uid_str) if uid_str.isdigit() else (uid_str or user_obj)
+                        if not uid_str or uid_str in my_ids or uid_str in ("0", "-1", "me", "self"):
+                            box["skipped"] += 1
+                            return
+                        uid_val = int(uid_str) if uid_str.isdigit() else uid_str
 
                         if locked_caller["fn"] is not None:
                             try:
@@ -1252,7 +1314,7 @@ async def main(page: ft.Page):
                 render_tab(); safe_up()
 
         async def _out(e):
-            st.update({"turbo_running": False, "multi_running": False, "kick_running": False}); notify_android("stop")
+            st.update({"turbo_running": False, "multi_running": False, "kick_running": False, "my_ids": set()}); notify_android("stop")
             try: await c.log_out()
             except Exception: pass
             st["client"] = None
