@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "2.9.4", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
@@ -97,9 +97,26 @@ def clean_key(raw: str) -> str:
     m = re.search(r"(V3X-[A-Za-z0-9\-_]{3,})", txt, re.I)
     return m.group(1).upper() if m else txt.upper()
 
-async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str]:
+def detect_plan(d: dict, ck: str) -> str:
+    """تشخیص خودکار نسخه پرو (pro) یا آلترا (ultra) از پاسخ سرور یا کلید لایسنس."""
+    for k in ("plan", "tier", "type", "edition", "package", "license_type", "role", "level"):
+        val = str(d.get(k) or "").lower().strip()
+        if any(x in val for x in ("ultra", "آلترا", "الترا")):
+            return "ultra"
+        if any(x in val for x in ("pro", "پرو")):
+            return "pro"
+    if d.get("ultra") is True or d.get("is_ultra") is True:
+        return "ultra"
+    msg = str(d.get("message") or d.get("msg") or "").lower()
+    if any(x in msg for x in ("ultra", "آلترا", "الترا")):
+        return "ultra"
+    if "ULTRA" in ck.upper():
+        return "ultra"
+    return "pro"
+
+async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str]:
     ck = clean_key(raw_key)
-    if not ck: return "ERROR", "لطفاً کلید لایسنس را وارد کنید.", "", WEBSITE_URL
+    if not ck: return "ERROR", "لطفاً کلید لایسنس را وارد کنید.", "", WEBSITE_URL, "pro"
     payload = {"action": "verify", "source": "app", "key": ck, "license": ck, "hwid": did, "device_id": did, "app_version": APP_VERSION}
     base, err = LICENSE_URL.rstrip("/"), "عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as http:
@@ -112,13 +129,14 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str]:
                 upd = str(d.get("update_url") or d.get("download_url") or WEBSITE_URL)
                 sv, mv = str(d.get("status", "")).lower().strip(), str(d.get("min_version") or d.get("required_version") or "").strip()
                 if d.get("force_update") or d.get("outdated") or sv in ("outdated", "update_required", "disabled") or (mv and parse_ver(APP_VERSION) < parse_ver(mv)):
-                    return "OUTDATED", str(d.get("message") or f"نسخه فعلی ({APP_VERSION}) غیرفعال شده است."), ck, upd
+                    return "OUTDATED", str(d.get("message") or f"نسخه فعلی ({APP_VERSION}) غیرفعال شده است."), ck, upd, "pro"
                 if d.get("valid") or d.get("ok") or d.get("success") or sv in ("valid", "ok", "active", "success"):
-                    return "OK", str(d.get("message") or d.get("msg") or "لایسنس تایید شد ✅"), ck, upd
+                    plan = detect_plan(d, ck)
+                    return "OK", str(d.get("message") or d.get("msg") or "لایسنس تایید شد ✅"), ck, upd, plan
                 msg = d.get("message") or d.get("error") or d.get("reason") or d.get("msg")
-                if msg: return "ERROR", str(msg), ck, upd
+                if msg: return "ERROR", str(msg), ck, upd, "pro"
             except Exception as e: err = f"خطا در ارتباط با سرور: {e}"
-    return "ERROR", err, ck, WEBSITE_URL
+    return "ERROR", err, ck, WEBSITE_URL, "pro"
 
 def create_splus_client():
     import splusthon
@@ -302,7 +320,7 @@ def footer_box():
     return ft.Container(margin=ft.Margin.only(top=6), padding=ft.Padding.symmetric(vertical=8, horizontal=12), border_radius=ft.BorderRadius.all(10), bgcolor=BG_CARD, border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Text(f"نسخه {APP_VERSION}  |  طراحی و توسعه: ", size=11, color=TEXT_MUTED), ft.Text(CREATOR_ID, size=12, weight=ft.FontWeight.BOLD, color=RED_NEON, selectable=True)]))
 
 async def main(page: ft.Page):
-    page.title, page.bgcolor, page.theme_mode, page.scroll, page.rtl = "V3X Selfbot Pro", BG_GALAXY, ft.ThemeMode.DARK, ft.ScrollMode.AUTO, True
+    page.title, page.bgcolor, page.theme_mode, page.scroll, page.rtl = "V3X Selfbot", BG_GALAXY, ft.ThemeMode.DARK, ft.ScrollMode.AUTO, True
     page.padding = ft.Padding.only(top=32, left=10, right=10, bottom=10)
 
     did = get_device_id()
@@ -310,7 +328,7 @@ async def main(page: ft.Page):
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
 
     st = {
-        "client": None, "my_ids": set(), "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
+        "client": None, "plan": "pro", "my_ids": set(), "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
         "last_clock_min": "", "last_clock_sync_str": "هنوز آپدیت نشده", "last_net_ok": 0.0, "last_rec_ts": 0.0,
         "active_tab": "chats", "chat_filter": "all", "dialogs": [], "dialogs_loading": True,
         "selected_targets": {}, "active_target": "", "recent_messages": [], "reply_to_id": None, "reply_to_preview": "", "reply_chat_id": "",
@@ -660,7 +678,7 @@ async def main(page: ft.Page):
         page.controls.clear()
         inf = ft.Text(msg, size=13, color="#F59E0B", selectable=True)
         db = ft.TextField(label="شناسه سخت‌افزاری دستگاه", value=did, read_only=True, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
-        kb = ft.TextField(label="کلید لایسنس", value=str(load_json(LIC_FILE, {}).get("key", "")).strip(), hint_text="V3X-XXXX-XXXX", text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
+        kb = ft.TextField(label="کلید لایسنس (پرو یا آلترا)", value=str(load_json(LIC_FILE, {}).get("key", "")).strip(), hint_text="V3X-XXXX-XXXX", text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
         async def _cp(e):
             try:
                 if hasattr(ft, "Clipboard"): await ft.Clipboard().set(did)
@@ -669,13 +687,14 @@ async def main(page: ft.Page):
             safe_up()
         async def _vf(e):
             btn.disabled = True; inf.value, inf.color = "در حال بررسی لایسنس...", RED_LIGHT; safe_up()
-            s, m, ck, u = await check_license(kb.value or "", did); btn.disabled = False
+            s, m, ck, u, plan = await check_license(kb.value or "", did); btn.disabled = False
             if s == "OUTDATED": show_update(m, u); return
             if s != "OK": inf.value, inf.color = f"❌ {m}", RED_NEON; safe_up(); return
-            save_json(LIC_FILE, {"key": ck}); await after_lic()
+            st["plan"] = plan
+            save_json(LIC_FILE, {"key": ck, "plan": plan}); await after_lic()
         btn, _ = make_btn("بررسی لایسنس و ورود", _vf, height=46)
         cb, _ = make_btn("📋 کپی شناسه دستگاه", _cp, color=RED_LIGHT, kind="outlined")
-        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("V3X SELFBOT PRO", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(f"نسخه {APP_VERSION} | فعال‌سازی اشتراک پرو", size=12, color=TEXT_MUTED), db, cb, kb, btn, inf])), footer_box()); safe_up()
+        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(f"نسخه {APP_VERSION} | تشخیص خودکار پرو و آلترا", size=12, color=TEXT_MUTED), db, cb, kb, btn, inf])), footer_box()); safe_up()
 
     def show_phone(msg: str = ""):
         page.controls.clear()
@@ -726,7 +745,12 @@ async def main(page: ft.Page):
         page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("تایید کد", size=19, weight=ft.FontWeight.BOLD, color=RED_NEON), cb, pw, btn, chg, inf])), footer_box()); safe_up()
 
     def show_dashboard():
-        page.controls.clear(); c = get_client(); log("سلف‌بات پرو با موفقیت متصل شد ✅", "#10B981")
+        page.controls.clear(); c = get_client()
+        is_ultra = (st.get("plan") == "ultra")
+        if not is_ultra and st["active_tab"] == "kick":
+            st["active_tab"] = "chats"
+        plan_title = "👑 V3X Ultra" if is_ultra else "⚡ V3X Pro"
+        log(f"سلف‌بات {'آلترا' if is_ultra else 'پرو'} با موفقیت متصل شد ✅", "#10B981")
         body_host, on_dlg_cb = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH), None
 
         async def fetch_dialogs(lim: int = 80) -> list[dict]:
@@ -1032,7 +1056,7 @@ async def main(page: ft.Page):
             return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("🚀 ارسال توربو فوق‌سریع", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mi, ft.Row(spacing=5, controls=[ci, tri, di]), al_c, rh_c, tbtn, stat]))
 
         # ==========================================
-        # تب ۴: ریم کامل ممبرهای گپ (۰ ثانیه + ضدلفت)
+        # تب اختصاصی آلترا: ریم کامل ممبرهای گپ (۰ ثانیه + ضدلفت)
         # ==========================================
         def build_kick_all():
             nonlocal on_dlg_cb
@@ -1245,7 +1269,7 @@ async def main(page: ft.Page):
             return ft.Container(
                 bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                 content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                    ft.Text("🗑️ ریم کامل ممبرهای گپ (نیازمند ادمین)", size=15, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                    ft.Text("👑 ریم کامل ممبرهای گپ (ویژه آلترا)", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                     gid_in,
                     ft.Row(spacing=6, controls=[rg_btn, chk_btn]),
                     sel_info,
@@ -1256,7 +1280,7 @@ async def main(page: ft.Page):
             )
 
         # ==========================================
-        # تب ۵: ساعت افق تهران کنار اسم
+        # تب ساعت افق تهران کنار اسم
         # ==========================================
         def build_clock():
             lsl = ft.Text(f"🕒 آخرین همگام‌سازی: {st['last_clock_sync_str']}", size=12, color="#10B981")
@@ -1305,9 +1329,15 @@ async def main(page: ft.Page):
 
         def render_tab():
             body_host.controls.clear()
-            body_host.controls.append({"chats": build_chats, "multi": build_multi, "turbo": build_turbo, "kick": build_kick_all, "clock": build_clock}[st["active_tab"]]())
+            tabs_map = {"chats": build_chats, "multi": build_multi, "turbo": build_turbo, "clock": build_clock}
+            if is_ultra:
+                tabs_map["kick"] = build_kick_all
+            cur = st["active_tab"] if st["active_tab"] in tabs_map else "chats"
+            body_host.controls.append(tabs_map[cur]())
 
         async def _sw(e, nm: str):
+            if nm == "kick" and not is_ultra:
+                return
             if st["active_tab"] != nm:
                 st["active_tab"] = nm
                 for k, b in nav.items(): b.bgcolor = RED_PRIMARY if k == nm else BG_INPUT
@@ -1329,25 +1359,36 @@ async def main(page: ft.Page):
         b2, _ = make_btn("📨 چندتایی", bind_async(_sw, "multi"), bgcolor=BG_INPUT, height=38, expand=True)
         b3, _ = make_btn("🚀 توربو", bind_async(_sw, "turbo"), bgcolor=BG_INPUT, height=38, expand=True)
         b4, _ = make_btn("⏰ ساعت", bind_async(_sw, "clock"), bgcolor=BG_INPUT, height=38, expand=True)
-        b5, _ = make_btn("🗑️ ریم کامل ممبرهای گپ", bind_async(_sw, "kick"), bgcolor=BG_INPUT, height=38, expand=True)
-        nav = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4, "kick": b5}; render_tab()
+        nav = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4}
 
-        page.add(
-            ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=8, controls=[ft.Text("⚡ V3X Pro", size=17, weight=ft.FontWeight.BOLD, color=RED_NEON), conn_badge]), ob])),
+        top_controls = [
+            ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#F59E0B" if is_ultra else BORDER_ACTIVE), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=8, controls=[ft.Text(plan_title, size=17, weight=ft.FontWeight.BOLD, color="#F59E0B" if is_ultra else RED_NEON), conn_badge]), ob])),
             ft.Row(spacing=5, controls=[b1, b2]),
             ft.Row(spacing=5, controls=[b3, b4]),
-            ft.Row(spacing=5, controls=[b5]),
+        ]
+        if is_ultra:
+            b5, _ = make_btn("👑 ریم کامل ممبرهای گپ (Ultra)", bind_async(_sw, "kick"), bgcolor=BG_INPUT, height=38, expand=True)
+            nav["kick"] = b5
+            top_controls.append(ft.Row(spacing=5, controls=[b5]))
+
+        render_tab()
+        top_controls.extend([
             body_host,
             ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=4, controls=[ft.Text("📜 گزارش عملکرد", size=12, color=RED_LIGHT), logs])),
             footer_box(),
-        )
+        ])
+        page.add(*top_controls)
         safe_up(); notify_android("start" if clock_cfg.get("bg_keep_alive", True) else "stop"); asyncio.create_task(fetch_dialogs())
 
-    saved = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+    saved_data = load_json(LIC_FILE, {})
+    saved = str(saved_data.get("key", "")).strip()
     if saved:
-        s, m, _, u = await check_license(saved, did)
+        s, m, _, u, plan = await check_license(saved, did)
         if s == "OUTDATED": show_update(m, u); return
-        if s == "OK": await after_lic(); return
+        if s == "OK":
+            st["plan"] = plan
+            save_json(LIC_FILE, {"key": saved, "plan": plan})
+            await after_lic(); return
         try: os.remove(LIC_FILE)
         except Exception: pass
         show_license(m); return
