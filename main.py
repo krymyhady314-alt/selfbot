@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.7.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
@@ -209,7 +209,7 @@ async def to_list(res, timeout: float = 10.0) -> list:
         out = []
         async for x in res:
             out.append(x)
-            if len(out) >= 1500: break
+            if len(out) >= 1200: break
         return out
     if inspect.isawaitable(res): res = await asyncio.wait_for(res, timeout=timeout)
     if res is None: return []
@@ -217,7 +217,7 @@ async def to_list(res, timeout: float = 10.0) -> list:
         out = []
         async for x in res:
             out.append(x)
-            if len(out) >= 1500: break
+            if len(out) >= 1200: break
         return out
     if isinstance(res, list): return res
     out = []
@@ -312,23 +312,19 @@ def is_invalid_user_obj(obj) -> bool:
     u = getattr(obj, "user", None)
     return bool(u is not None and (getattr(u, "bot", False) or getattr(u, "is_bot", False) or getattr(u, "deleted", False)))
 
-def is_min_user(obj) -> bool:
-    if obj is None or isinstance(obj, (int, str, dict)): return False
-    if getattr(obj, "min", False): return True
-    u = getattr(obj, "user", None)
-    return bool(u is not None and getattr(u, "min", False))
-
-def build_input_user_from_msg(src_peer, msg_id, uid_str: str):
-    """ساخت InputUserFromMessage برای تبدیل کاربران min=True به کاربر قابل اد معتبر."""
-    if not uid_str.isdigit() or msg_id is None:
-        return None
-    for mp in ("splusthon.tl.types", "splusthon.types"):
-        try:
-            cls = getattr(importlib.import_module(mp), "InputUserFromMessage", None)
-            if cls:
-                return cls(peer=src_peer, msg_id=int(msg_id), user_id=int(uid_str))
-        except Exception:
-            pass
+def build_input_peer_user(u_obj):
+    """ساخت InputPeerUser معتبر از روی User دارای id و access_hash برای ارسال پی‌وی بدون خطا."""
+    if u_obj is None: return None
+    u = getattr(u_obj, "user", None) or u_obj
+    uid = getattr(u, "id", None) if not isinstance(u, dict) else u.get("id")
+    ah = getattr(u, "access_hash", None) if not isinstance(u, dict) else u.get("access_hash")
+    if isinstance(uid, int) and isinstance(ah, int):
+        for mp in ("splusthon.tl.types", "splusthon.types"):
+            try:
+                cls = getattr(importlib.import_module(mp), "InputPeerUser", None)
+                if cls:
+                    return cls(user_id=uid, access_hash=ah)
+            except Exception: pass
     return None
 
 def is_perm_denied(err_str: str) -> bool:
@@ -458,7 +454,7 @@ async def main(page: ft.Page):
         "kick_running": False, "kick_status": "یک گپ را از لیست زیر انتخاب کنید",
         "selected_linkdonis": {}, "linkdoni_filter": "all", "add_auto_linkdoni": True,
         "add_target_id": "", "add_target_title": "", "add_target_kind": "group", "add_filter": "all",
-        "add_search": "", "add_count": "100", "add_delay": "0.5", "add_dm_fallback": False,
+        "add_search": "", "add_count": "100", "add_delay": "0", "add_dm_fallback": True, "add_custom_link": "",
         "add_running": False, "add_status": "لینکدونی‌ها و گپ مقصد را انتخاب کنید",
         "extra_accounts": load_json(EXTRA_ACCS_FILE, []),
         "extra_login_client": None, "extra_login_phone": "", "extra_login_sess": "",
@@ -570,7 +566,7 @@ async def main(page: ft.Page):
         _add(raw_cid)
         return cands
 
-    async def get_dialogs_list(c, lim: int = 150) -> list:
+    async def get_dialogs_list(c, lim: int = 120) -> list:
         for mn in ("get_dialogs", "iter_dialogs", "get_chats"):
             fn = getattr(c, mn, None)
             if callable(fn):
@@ -580,7 +576,7 @@ async def main(page: ft.Page):
                 except Exception: pass
         return []
 
-    async def fetch_dialogs(lim: int = 150) -> list[dict]:
+    async def fetch_dialogs(lim: int = 120) -> list[dict]:
         c = get_client()
         st["dialogs_loading"] = True; items = []
         try:
@@ -614,25 +610,29 @@ async def main(page: ft.Page):
         return []
 
     async def get_export_invite_link(c, peer_cands: list) -> str:
-        """دریافت لینک دعوت گپ/کانال مقصد برای ارسال در پی‌وی در صورت بسته بودن حریم خصوصی."""
         for p in peer_cands[:2]:
-            for mn in ("export_chat_invite_link", "get_invite_link"):
+            for mn in ("export_chat_invite_link", "get_invite_link", "get_chat_invite_link"):
                 fn = getattr(c, mn, None)
                 if callable(fn):
                     try:
                         res = fn(p)
-                        if inspect.isawaitable(res): res = await asyncio.wait_for(res, timeout=5.0)
+                        if inspect.isawaitable(res): res = await asyncio.wait_for(res, timeout=4.0)
                         lk = getattr(res, "link", None) or (res if isinstance(res, str) else "")
                         if lk and "http" in lk: return lk
                     except Exception: pass
             if callable(c):
-                try:
-                    req = getattr(importlib.import_module("splusthon.tl.functions.messages"), "ExportChatInviteRequest", None)
-                    if req:
-                        res = await asyncio.wait_for(c(req(p)), timeout=5.0)
-                        lk = getattr(res, "link", None) or ""
+                for mp, rname in (
+                    ("splusthon.tl.functions.messages", "ExportChatInviteRequest"),
+                    ("splusthon.tl.functions.channels", "GetFullChannelRequest"),
+                    ("splusthon.tl.functions.messages", "GetFullChatRequest"),
+                ):
+                    try:
+                        req = getattr(importlib.import_module(mp), rname, None)
+                        if not req: continue
+                        res = await asyncio.wait_for(c(req(abs(p) if (rname == "GetFullChatRequest" and isinstance(p, int)) else p)), timeout=4.0)
+                        lk = getattr(res, "link", None) or getattr(getattr(getattr(res, "full_chat", None), "exported_invite", None), "link", None) or ""
                         if lk and "http" in lk: return lk
-                except Exception: pass
+                    except Exception: pass
         return ""
 
     async def join_group_by_link(c, link: str) -> tuple[str, object]:
@@ -673,7 +673,7 @@ async def main(page: ft.Page):
             try:
                 res = caller()
                 if inspect.isawaitable(res):
-                    res = await asyncio.wait_for(res, timeout=8.0)
+                    res = await asyncio.wait_for(res, timeout=7.0)
                 st["last_net_ok"] = time.monotonic()
                 chat_obj = None
                 if res is not None:
@@ -708,7 +708,7 @@ async def main(page: ft.Page):
             fn = getattr(c, mn, None)
             if callable(fn):
                 try:
-                    res = await asyncio.wait_for(fn(peer_obj), timeout=4.0)
+                    res = await asyncio.wait_for(fn(peer_obj), timeout=3.5)
                     if res is not None:
                         inp = res
                         break
@@ -721,7 +721,7 @@ async def main(page: ft.Page):
                 for args in ((inp,), (inp, True), (inp, 2147483647)):
                     try:
                         r = fn(*args)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=4.0)
+                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
                         muted_ok = True
                         break
                     except Exception: continue
@@ -736,7 +736,7 @@ async def main(page: ft.Page):
                 inp_sett = getattr(typ_mod, "InputPeerNotifySettings", None)
                 if upd_req and inp_peer and inp_sett:
                     r = c(upd_req(peer=inp_peer(peer=inp), settings=inp_sett(mute_until=2147483647, silent=True)))
-                    if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=4.0)
+                    if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
             except Exception: pass
 
         arch_ok = False
@@ -746,7 +746,7 @@ async def main(page: ft.Page):
                 for args in ((inp,), (inp, 1), (inp, True)):
                     try:
                         r = fn(*args)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=4.0)
+                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
                         arch_ok = True
                         break
                     except Exception: continue
@@ -761,7 +761,7 @@ async def main(page: ft.Page):
                     ifp_cls = getattr(typ_mod, "InputFolderPeer", None)
                     if epf_req and ifp_cls:
                         r = c(epf_req(folder_peers=[ifp_cls(peer=inp, folder_id=1)]))
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=4.0)
+                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
                         break
                 except Exception: pass
 
@@ -784,7 +784,7 @@ async def main(page: ft.Page):
             and any(w in m.lower() for w in ("get", "iter", "list", "fetch"))
         ]
 
-        for p_cand in cands:
+        for p_cand in cands[:2]:
             for mn in base_methods + dyn_methods:
                 fn = getattr(c, mn, None)
                 if not callable(fn): continue
@@ -792,17 +792,15 @@ async def main(page: ft.Page):
                 call_variants = []
                 if "limit" in sig:
                     call_variants.append(lambda f=fn, p=p_cand: f(p, limit=max_cap))
-                    if max_cap > 200:
-                        call_variants.append(lambda f=fn, p=p_cand: f(p, limit=200))
                 call_variants.append(lambda f=fn, p=p_cand: f(p))
 
                 for caller in call_variants:
                     try:
                         res = caller()
                         if inspect.isawaitable(res):
-                            res = await asyncio.wait_for(res, timeout=10.0)
+                            res = await asyncio.wait_for(res, timeout=8.0)
                         u_list = getattr(res, "users", None) if not isinstance(res, dict) else res.get("users")
-                        items = u_list if (isinstance(u_list, list) and u_list) else await to_list(res, timeout=10.0)
+                        items = u_list if (isinstance(u_list, list) and u_list) else await to_list(res, timeout=8.0)
                         if items:
                             raw_users.extend(items)
                             break
@@ -812,7 +810,7 @@ async def main(page: ft.Page):
             if raw_users: break
 
         if not raw_users and callable(c):
-            for p_cand in cands:
+            for p_cand in cands[:2]:
                 for mp, rname in (
                     ("splusthon.tl.functions.channels", "GetParticipantsRequest"),
                     ("splusthon.tl.functions.channels", "GetFullChannelRequest"),
@@ -823,27 +821,24 @@ async def main(page: ft.Page):
                         if not req_cls: continue
                         if rname == "GetParticipantsRequest":
                             t_mod = importlib.import_module("splusthon.tl.types")
-                            for flt_name in ("ChannelParticipantsRecent", "ChannelParticipantsSearch"):
-                                flt_cls = getattr(t_mod, flt_name, None)
-                                if not flt_cls: continue
-                                flt_obj = flt_cls("") if "Search" in flt_name else flt_cls()
+                            flt_cls = getattr(t_mod, "ChannelParticipantsRecent", None)
+                            if flt_cls:
                                 offset = 0
                                 while offset < max_cap:
-                                    res = await asyncio.wait_for(c(req_cls(p_cand, flt_obj, offset, 200, 0)), timeout=9.0)
+                                    res = await asyncio.wait_for(c(req_cls(p_cand, flt_cls(), offset, 200, 0)), timeout=8.0)
                                     u_list = getattr(res, "users", None)
                                     items = u_list if (isinstance(u_list, list) and u_list) else await to_list(res)
                                     if not items: break
                                     raw_users.extend(items)
                                     if len(items) < 180 or not fetch_all: break
                                     offset += len(items)
-                                if raw_users: break
                         elif rname == "GetFullChatRequest" and isinstance(p_cand, int):
-                            res = await asyncio.wait_for(c(req_cls(abs(p_cand))), timeout=9.0)
+                            res = await asyncio.wait_for(c(req_cls(abs(p_cand))), timeout=8.0)
                             u_list = getattr(res, "users", None)
                             items = u_list if (isinstance(u_list, list) and u_list) else await to_list(res)
                             if items: raw_users.extend(items)
                         else:
-                            res = await asyncio.wait_for(c(req_cls(p_cand)), timeout=9.0)
+                            res = await asyncio.wait_for(c(req_cls(p_cand)), timeout=8.0)
                             u_list = getattr(res, "users", None)
                             items = u_list if (isinstance(u_list, list) and u_list) else await to_list(res)
                             if items: raw_users.extend(items)
@@ -879,25 +874,18 @@ async def main(page: ft.Page):
                 if not uid_str or uid_str in skip_ids or uid_str in seen: continue
                 if snd is not None and is_self_obj(snd, my_ids): continue
                 seen.add(uid_str)
-                if snd is not None and not is_min_user(snd):
-                    members.append(snd)
-                else:
-                    iu_msg = build_input_user_from_msg(p_cand, getattr(m, "id", None), uid_str)
-                    members.append(iu_msg if iu_msg is not None else (snd if snd is not None else (int(uid_str) if uid_str.isdigit() else uid_str)))
+                members.append(snd if snd is not None else (int(uid_str) if uid_str.isdigit() else uid_str))
 
         return members, cands
 
-    async def extract_from_one_group(c, src_cid: str, my_ids: set[str], seen_uids: set[str], limit_n: int = 80) -> list:
-        """استخراج سریع و سبک کاربران معتبر (دارای access_hash یا InputUserFromMessage) از یک گپ."""
+    async def extract_real_users_fast(c, src_cid: str, my_ids: set[str], seen_uids: set[str], limit_n: int = 120) -> list:
+        """استخراج سریع آبجکت‌های واقعی کاربران (فقط دارای User/access_hash معتبر، بدون InputUserFromMessage)."""
         batch = []
-        cands = await get_peer_candidates(c, src_cid)
-        p_cand = cands[0] if cands else src_cid
-
-        # ۱) اولویت با لیست مستقیم اعضای گپ (بدون پرچم min)
+        # ۱) دریافت مستقیم اعضای گپ (سریع‌ترین و تمیزترین منبع برای سروش‌پلاس)
         try:
-            src_members, _ = await get_group_members(c, src_cid, my_ids, msg_fallback_lim=40, fetch_all=False)
+            src_members, _ = await get_group_members(c, src_cid, my_ids, msg_fallback_lim=60, fetch_all=False)
             for sm in src_members:
-                if is_self_obj(sm, my_ids) or is_invalid_user_obj(sm) or is_min_user(sm):
+                if is_self_obj(sm, my_ids) or is_invalid_user_obj(sm):
                     continue
                 u_ids = extract_all_uids(sm)
                 if not u_ids or (u_ids & seen_uids): continue
@@ -908,31 +896,51 @@ async def main(page: ft.Page):
         except Exception:
             pass
 
-        # ۲) تکمیل از چت‌کننده‌های اخیر با ساخت InputUserFromMessage برای کاربران min=True
-        try:
-            msgs = await get_msgs_list(c, p_cand, 80)
-            for m in msgs:
-                if getattr(m, "post", False) or getattr(m, "out", False): continue
-                snd = getattr(m, "sender", None)
-                uid_str = extract_uid(snd) or extract_uid(getattr(m, "sender_id", None)) or extract_uid(getattr(m, "from_id", None))
-                if not uid_str or uid_str in seen_uids: continue
-                if snd is not None and (is_self_obj(snd, my_ids) or is_invalid_user_obj(snd)):
-                    continue
-                seen_uids.add(uid_str)
-                if snd is not None and not is_min_user(snd):
-                    batch.append(snd)
-                else:
-                    iu_msg = build_input_user_from_msg(p_cand, getattr(m, "id", None), uid_str)
-                    if iu_msg is not None:
-                        batch.append(iu_msg)
-                    elif snd is not None:
-                        batch.append(snd)
-                if len(batch) >= limit_n:
-                    break
-        except Exception:
-            pass
+        # ۲) تکمیل از پیام‌های اخیر گپ با استخراج آبجکت واقعی فرستنده
+        if len(batch) < limit_n:
+            try:
+                cands = await get_peer_candidates(c, src_cid)
+                p_cand = cands[0] if cands else src_cid
+                msgs = await get_msgs_list(c, p_cand, 80)
+                for m in msgs:
+                    if getattr(m, "post", False) or getattr(m, "out", False): continue
+                    snd = getattr(m, "sender", None)
+                    uid_str = extract_uid(snd) or extract_uid(getattr(m, "sender_id", None)) or extract_uid(getattr(m, "from_id", None))
+                    if not uid_str or uid_str in seen_uids: continue
+                    if snd is not None and (is_self_obj(snd, my_ids) or is_invalid_user_obj(snd)):
+                        continue
+                    seen_uids.add(uid_str)
+                    batch.append(snd if snd is not None else (int(uid_str) if uid_str.isdigit() else uid_str))
+                    if len(batch) >= limit_n:
+                        break
+            except Exception:
+                pass
 
         return batch
+
+    async def send_dm_invite(c, u_obj, uid_str: str, dm_text: str) -> bool:
+        """ارسال پیام دعوت به پی‌وی کاربر با پشتیبانی از User، InputPeerUser و شناسه عددی."""
+        sfn = getattr(c, "send_message", None) or getattr(c, "send_text", None)
+        if not callable(sfn) or not dm_text:
+            return False
+        targets = []
+        ip_user = build_input_peer_user(u_obj)
+        if ip_user is not None:
+            targets.append(ip_user)
+        if u_obj is not None and not isinstance(u_obj, (int, str)):
+            targets.append(u_obj)
+        if uid_str:
+            targets.append(int(uid_str) if uid_str.isdigit() else uid_str)
+
+        for tgt in targets:
+            try:
+                r = sfn(tgt, dm_text)
+                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=5.0)
+                st["last_net_ok"] = time.monotonic()
+                return True
+            except Exception:
+                continue
+        return False
 
     async def _call_send(fn, peer, txt: str, rep=None):
         if rep is not None:
@@ -1173,7 +1181,7 @@ async def main(page: ft.Page):
                 cc.controls.clear(); flt = st["chat_filter"]
                 lst = st["dialogs"] if flt == "all" else [x for x in st["dialogs"] if (x["kind"] == "pv" if flt == "pv" else x["kind"] in ("group", "channel"))]
                 if not lst: cc.controls.append(ft.Text("⏳ در حال دریافت لیست چت‌ها..." if st["dialogs_loading"] else "چتی یافت نشد. بروزرسانی را بزنید.", size=12, color=TEXT_MUTED)); return
-                for it in lst[:45]:
+                for it in lst[:40]:
                     cid, title = it["id"], it["title"]; sel = cid in st["selected_targets"] or st["active_target"] == cid
                     bdg = "👤 پی‌وی" if it["kind"] == "pv" else ("📢 کانال" if it["kind"] == "channel" else "👥 گپ")
                     cc.controls.append(ft.Container(padding=ft.Padding.all(8), border_radius=ft.BorderRadius.all(9), ink=True, bgcolor="#1C0A10" if sel else BG_INPUT, border=ft.Border.all(1.5 if sel else 1, RED_NEON if sel else BORDER_CRIMSON), on_click=bind_async(_clk_c, cid, title), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(title, size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE), ft.Text(f"{bdg} | {cid}", size=11, color=TEXT_MUTED)]), ft.Text("✅" if sel else "انتخاب", size=12, color=RED_NEON if sel else "#64748B")])))
@@ -1182,7 +1190,7 @@ async def main(page: ft.Page):
                 st["chat_filter"] = m
                 fa.bgcolor, fp.bgcolor, fg.bgcolor = (RED_PRIMARY if m == "all" else BG_INPUT), (RED_PRIMARY if m == "pv" else BG_INPUT), (RED_PRIMARY if m == "group" else BG_INPUT)
                 draw_c(); safe_up()
-            async def _rel(e): log("در حال دریافت چت‌ها...", RED_LIGHT); r = await fetch_dialogs(150); draw_c(); log(f"{len(r)} چت بارگذاری شد ✅", "#10B981")
+            async def _rel(e): log("در حال دریافت چت‌ها...", RED_LIGHT); r = await fetch_dialogs(120); draw_c(); log(f"{len(r)} چت بارگذاری شد ✅", "#10B981")
             async def _lm(e):
                 t = (tb.value or st["active_target"] or "").strip()
                 if not t: log("ابتدا چت را انتخاب کنید.", RED_NEON); return
@@ -1441,7 +1449,7 @@ async def main(page: ft.Page):
                     msg = "⏳ در حال دریافت لیست گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد. دکمه بروزرسانی لیست گپ‌ها را بزنید."
                     g_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
                     return
-                for it in groups[:40]:
+                for it in groups[:35]:
                     cid, title = it["id"], it["title"]
                     sel = st["kick_target_id"] == cid
                     g_col.controls.append(ft.Container(
@@ -1460,7 +1468,7 @@ async def main(page: ft.Page):
 
             async def _rel_groups(e):
                 set_ks("⏳ در حال دریافت لیست گپ‌ها...", "#F59E0B")
-                await fetch_dialogs(150)
+                await fetch_dialogs(120)
                 draw_groups()
                 g_cnt = sum(1 for x in st["dialogs"] if x["kind"] == "group")
                 set_ks(f"✅ {g_cnt} گپ بارگذاری شد. روی گپ مورد نظر بزنید.", "#10B981")
@@ -1616,7 +1624,7 @@ async def main(page: ft.Page):
             )
 
         # ==========================================
-        # تب اختصاصی آلترا ۲: اد ممبر جریانی بدون لگ + InputUserFromMessage + لینکدونی
+        # تب اختصاصی آلترا ۲: اد ممبر جریانی ۰ ثانیه‌ای + ارسال پی‌وی + لینکدونی
         # ==========================================
         def build_add_members():
             search_in = ft.TextField(
@@ -1627,7 +1635,7 @@ async def main(page: ft.Page):
                 on_change=lambda e: (st.update({"add_search": (e.control.value or "").strip().lower()}), draw_linkdonis(), draw_dests(), safe_up()),
             )
 
-            ld_col = ft.Column(spacing=5, height=130, scroll=ft.ScrollMode.AUTO)
+            ld_col = ft.Column(spacing=5, height=120, scroll=ft.ScrollMode.AUTO)
             ld_sel_lbl = ft.Text(
                 f"📢 لینکدونی‌های انتخاب‌شده: {len(st['selected_linkdonis'])} مورد",
                 size=12, color="#10B981" if st["selected_linkdonis"] else "#F59E0B", weight=ft.FontWeight.W_600,
@@ -1653,7 +1661,7 @@ async def main(page: ft.Page):
                     ld_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
                     return
 
-                for it in lst[:25]:
+                for it in lst[:20]:
                     cid, title, kind = it["id"], it["title"], it["kind"]
                     sel = cid in st["selected_linkdonis"]
                     badge = "📢 کانال" if kind == "channel" else "👥 گپ"
@@ -1700,7 +1708,7 @@ async def main(page: ft.Page):
             draw_linkdonis()
 
             tid_in = ft.TextField(label="شناسه یا آیدی گپ/کانال مقصد", value=st["add_target_id"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: st.update({"add_target_id": (e.control.value or "").strip()}))
-            d_col = ft.Column(spacing=5, height=130, scroll=ft.ScrollMode.AUTO)
+            d_col = ft.Column(spacing=5, height=120, scroll=ft.ScrollMode.AUTO)
             sel_lbl = ft.Text(
                 f"🎯 مقصد اد ممبر: {st['add_target_title']} ({st['add_target_id']})" if st["add_target_id"] else "⚠️ هنوز گپ یا کانالی برای مقصد انتخاب نشده است",
                 size=12, color="#10B981" if st["add_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
@@ -1877,13 +1885,15 @@ async def main(page: ft.Page):
 
             def _acfg(e):
                 st["add_count"] = cnt_in.value or "100"
-                st["add_delay"] = dly_in.value or "0.5"
+                st["add_delay"] = dly_in.value or "0"
+                st["add_custom_link"] = link_in.value or ""
 
             cnt_in = ft.TextField(label="تعداد ممبر (مثلاً 100)", value=st["add_count"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_acfg)
-            dly_in = ft.TextField(label="مکث (ثانیه)", value=st["add_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_acfg)
+            dly_in = ft.TextField(label="تاخیر (0 = انفجاری)", value=st["add_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_acfg)
+            link_in = ft.TextField(label="لینک دعوت گپ مقصد (اختیاری - برای ارسال در پی‌وی)", value=st["add_custom_link"], hint_text="https://splus.ir/joingroup/...", text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=_acfg)
             dm_card, dm_ref = make_toggle(
-                "📩 ارسال لینک دعوت در پی‌وی (برای حریم خصوصی بسته)",
-                "اگر کاربری تنظیمات حریم خصوصی اد را بسته بود، لینک گپ برایش ارسال شود",
+                "📩 ارسال لینک دعوت در پی‌وی (اگر اد مستقیم بسته بود)",
+                "ارسال خودکار لینک گپ به پی‌وی کاربرانی که اد مستقیم آن‌ها بسته است",
                 st["add_dm_fallback"],
                 lambda v: (st.update({"add_dm_fallback": v}), safe_up()),
             )
@@ -1913,7 +1923,7 @@ async def main(page: ft.Page):
                     d_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
                     return
 
-                for it in lst[:25]:
+                for it in lst[:20]:
                     cid, title, kind = it["id"], it["title"], it["kind"]
                     sel = st["add_target_id"] == cid
                     badge = "📢 کانال" if kind == "channel" else "👥 گپ"
@@ -1939,7 +1949,7 @@ async def main(page: ft.Page):
 
             async def _rel_all_lists(e):
                 set_as("⏳ در حال بروزرسانی لیست‌ها...", "#F59E0B")
-                await fetch_dialogs(150)
+                await fetch_dialogs(120)
                 draw_linkdonis()
                 draw_dests()
                 gc_cnt = sum(1 for x in st["dialogs"] if x["kind"] in ("channel", "group"))
@@ -1958,18 +1968,18 @@ async def main(page: ft.Page):
                 cid = (tid_in.value or st["add_target_id"] or "").strip()
                 title = st["add_target_title"] or cid
                 if not cid:
-                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "🚀 شروع اد ممبر جریانی (بدون لگ)", RED_PRIMARY; up_ctrl(abtn)
+                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "⚡ شروع اد ممبر ۰ ثانیه‌ای", RED_PRIMARY; up_ctrl(abtn)
                     set_as("❌ ابتدا گپ یا کانال مقصد را انتخاب کنید!", RED_NEON); return
 
                 target_n = max(1, int(st["add_count"] or 100)) if (st["add_count"] or "").isdigit() else 100
-                try: base_dly = max(0.0, float(st["add_delay"] or 0.5))
-                except ValueError: base_dly = 0.5
+                try: base_dly = max(0.0, float(st["add_delay"] or 0.0))
+                except ValueError: base_dly = 0.0
                 use_dm = bool(dm_ref["val"])
                 use_ld = bool(ld_auto_ref["val"])
                 linkdoni_ids = set(st["selected_linkdonis"].keys())
 
-                status_box = {"text": "⚡ شروع فوری عملیات...", "color": "#10B981"}
-                stats_box = {"added": 0, "dm_sent": 0, "privacy": 0, "dup": 0}
+                status_box = {"text": "⚡ در حال اجرا...", "color": "#10B981"}
+                stats_box = {"added": 0, "dm_sent": 0, "privacy": 0, "dup": 0, "last_err": ""}
                 active_accs = []
                 priority_cids = []
                 t_start = time.monotonic()
@@ -2001,14 +2011,12 @@ async def main(page: ft.Page):
                         return "PRIVACY"
                     if any(k in low for k in ("already", "participant", "channels_too_much", "bot", "kicked", "banned")):
                         return "DUP"
-                    if "invalid" in low:
-                        return "INVALID"
                     return "ERR"
 
                 async def _ui_ticker():
                     last_txt = ""
                     while st["add_running"]:
-                        await asyncio.sleep(0.5)
+                        await asyncio.sleep(0.55)
                         if not st["add_running"]: break
                         cur_txt = status_box["text"]
                         if cur_txt != last_txt:
@@ -2024,19 +2032,19 @@ async def main(page: ft.Page):
                     all_my_ids = set(main_ids)
 
                     # ====================================================
-                    # مرحله ۱: اسکن سریع لینکدونی‌ها + عضویت + میوت + بایگانی
+                    # مرحله ۱: اسکن سریع لینکدونی‌ها + عضویت موازی + میوت + بایگانی
                     # ====================================================
                     if use_ld and linkdoni_ids:
                         extracted_links = []
                         seen_l = set()
                         ld_list = list(linkdoni_ids)
-                        status_box["text"] = f"📢 استخراج لینک گپ از {len(ld_list)} لینکدونی..."
+                        status_box["text"] = f"📢 اسکن {len(ld_list)} لینکدونی..."
 
                         for ld_cid in ld_list:
                             if not st["add_running"]: break
                             for p_cand in (await get_peer_candidates(c, ld_cid))[:1]:
                                 try:
-                                    ld_msgs = await get_msgs_list(c, p_cand, 100)
+                                    ld_msgs = await get_msgs_list(c, p_cand, 80)
                                     for m in ld_msgs:
                                         txt = (getattr(m, "raw_text", None) or getattr(m, "text", None) or getattr(m, "message", None) or getattr(m, "caption", None) or "").strip()
                                         for lk in extract_invite_links(txt):
@@ -2049,7 +2057,7 @@ async def main(page: ft.Page):
 
                         if extracted_links and st["add_running"]:
                             joined_ok = 0
-                            sem = asyncio.Semaphore(4)
+                            sem = asyncio.Semaphore(6)
 
                             async def _join_worker(lk: str):
                                 nonlocal joined_ok
@@ -2074,16 +2082,17 @@ async def main(page: ft.Page):
 
                             await asyncio.gather(*(_join_worker(lk) for lk in extracted_links[:25]))
                             if st["add_running"]:
-                                await fetch_dialogs(150)
+                                await fetch_dialogs(120)
 
                     if not st["add_running"]:
                         return
 
                     # ====================================================
-                    # مرحله ۲: آماده‌سازی اکانت اصلی و اکانت‌های کمکی + لینک دعوت مقصد
+                    # مرحله ۲: آماده‌سازی اکانت‌ها و لینک دعوت مقصد
                     # ====================================================
                     main_peers = await get_peer_candidates(c, cid)
-                    invite_link = await get_export_invite_link(c, main_peers) if use_dm else ""
+                    manual_lk = (link_in.value or st["add_custom_link"] or "").strip()
+                    invite_link = manual_lk if manual_lk else (await get_export_invite_link(c, main_peers) if use_dm else "")
 
                     active_accs.append({
                         "idx": 1,
@@ -2102,7 +2111,6 @@ async def main(page: ft.Page):
                     })
 
                     if st["extra_accounts"]:
-                        status_box["text"] = f"🔌 اتصال به {len(st['extra_accounts'])} اکانت کمکی..."
                         for e_i, ac_info in enumerate(st["extra_accounts"]):
                             sp = ac_info.get("session", "")
                             if not sp: continue
@@ -2134,7 +2142,7 @@ async def main(page: ft.Page):
                                         for _, m_fn in active_accs[0]["callers"][:3]:
                                             try:
                                                 r_inv = m_fn(eme, uid_v)
-                                                if inspect.isawaitable(r_inv): await asyncio.wait_for(r_inv, timeout=5.0)
+                                                if inspect.isawaitable(r_inv): await asyncio.wait_for(r_inv, timeout=4.0)
                                                 break
                                             except Exception:
                                                 continue
@@ -2144,18 +2152,17 @@ async def main(page: ft.Page):
                             except Exception:
                                 pass
 
-                    # حذف اعضای فعلی مقصد از صف تلاش
                     skip_cids = set(linkdoni_ids) | {cid}
                     seen_uids = set(all_my_ids) | tried_set | skip_cids | {"0", "-1"}
                     try:
-                        existing_m, _ = await get_group_members(c, cid, all_my_ids, msg_fallback_lim=100, fetch_all=True)
+                        existing_m, _ = await get_group_members(c, cid, all_my_ids, msg_fallback_lim=60, fetch_all=False)
                         for em in existing_m:
                             seen_uids.update(extract_all_uids(em))
                     except Exception:
                         pass
 
                     if not st["dialogs"]:
-                        await fetch_dialogs(150)
+                        await fetch_dialogs(120)
 
                     prio_set = set(str(x) for x in priority_cids if str(x) not in skip_cids)
                     prio_groups = [d for d in st["dialogs"] if d["id"] in prio_set]
@@ -2178,32 +2185,34 @@ async def main(page: ft.Page):
                         if acc_slot["locked_fn"] is not None:
                             try:
                                 r = acc_slot["locked_fn"](u_obj, uid_val)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=7.0)
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
                                 return "OK"
                             except Exception as ex:
-                                tag = classify_err(str(ex))
-                                if tag != "ERR":
-                                    return tag
+                                es = str(ex)
+                                tag = classify_err(es)
+                                if tag == "ERR":
+                                    stats_box["last_err"] = es[:45]
+                                return tag
 
                         for _, fn in acc_slot["callers"]:
                             try:
                                 r = fn(u_obj, uid_val)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=7.0)
-                                if not isinstance(u_obj, (int, str)):
-                                    acc_slot["locked_fn"] = fn
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
+                                acc_slot["locked_fn"] = fn
                                 return "OK"
                             except TypeError:
                                 continue
                             except Exception as ex:
-                                tag = classify_err(str(ex))
-                                if tag in ("PRIVACY", "DUP", "PEER_FLOOD", "NO_PERM", "GROUP_CAP") or tag.startswith("FLOOD:"):
-                                    if not isinstance(u_obj, (int, str)):
-                                        acc_slot["locked_fn"] = fn
-                                    return tag
+                                es = str(ex)
+                                tag = classify_err(es)
+                                acc_slot["locked_fn"] = fn
+                                if tag == "ERR":
+                                    stats_box["last_err"] = es[:45]
+                                return tag
                         return "ERR"
 
                     # ====================================================
-                    # مرحله ۳: پردازش جریانی گپ به گپ (بدون فریز و با تبدیل min=True)
+                    # مرحله ۳: شلیک موازی ۱۲تایی (۰ ثانیه‌ای) + ارسال لینک دعوت در پی‌وی
                     # ====================================================
                     rr_cursor = 0
                     stop_everything = False
@@ -2213,21 +2222,18 @@ async def main(page: ft.Page):
                             break
 
                         status_box["color"] = "#F59E0B"
-                        status_box["text"] = f"⚡ دریافت کاربران گپ {g_i + 1}/{len(source_groups)} («{src_grp['title'][:18]}»)..."
-                        batch_users = await extract_from_one_group(c, src_grp["id"], all_my_ids, seen_uids, limit_n=70)
+                        status_box["text"] = f"⚡ اسکن و شلیک روی گپ {g_i + 1}/{len(source_groups)}..."
+                        batch_users = await extract_real_users_fast(c, src_grp["id"], all_my_ids, seen_uids, limit_n=120)
                         if not batch_users:
-                            await asyncio.sleep(0.05)
                             continue
 
-                        for u_item in batch_users:
-                            if not st["add_running"] or stop_everything or (stats_box["added"] + stats_box["dm_sent"]) >= target_n:
-                                break
-
+                        idx_b = 0
+                        while idx_b < len(batch_users) and st["add_running"] and not stop_everything and (stats_box["added"] + stats_box["dm_sent"]) < target_n:
                             avail = [a for a in active_accs if not a["capped"]]
                             if not avail:
                                 st["add_running"] = False
                                 tk.cancel()
-                                set_as(f"🛑 سهمیه اد روزانه همه اکانت‌ها پر شد! اد موفق: {stats_box['added']} نفر ✅", "#F59E0B")
+                                set_as(f"🛑 سهمیه اد روزانه همه اکانت‌ها پر شد! ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}", "#F59E0B")
                                 stop_everything = True
                                 break
 
@@ -2236,88 +2242,79 @@ async def main(page: ft.Page):
                             if not ready:
                                 wait_s = max(1, int(min(a["cooldown_until"] - now_m for a in avail)) + 1)
                                 status_box["color"] = "#F59E0B"
-                                status_box["text"] = f"⏳ مکث سرور ({wait_s}ث) | اد موفق: {stats_box['added']}/{target_n}"
-                                await asyncio.sleep(min(wait_s, 5))
+                                status_box["text"] = f"⏳ مکث سرور ({wait_s}ث) | ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}"
+                                await asyncio.sleep(min(wait_s, 4))
                                 continue
 
                             cur_acc = ready[rr_cursor % len(ready)]
-                            if cur_acc["streak"] >= 6 and len(ready) > 1:
+                            if cur_acc["streak"] >= 10 and len(ready) > 1:
                                 cur_acc["streak"] = 0
                                 rr_cursor += 1
                                 cur_acc = ready[rr_cursor % len(ready)]
 
-                            uid_s = extract_uid(u_item)
-                            res = await try_add_one(cur_acc, u_item)
+                            rem_goal = target_n - (stats_box["added"] + stats_box["dm_sent"])
+                            wave_sz = min(12, rem_goal, len(batch_users) - idx_b) if base_dly == 0 else 1
+                            wave = batch_users[idx_b : idx_b + wave_sz]
+                            idx_b += wave_sz
 
-                            if res == "OK":
-                                if uid_s: tried_set.add(uid_s)
-                                stats_box["added"] += 1
-                                cur_acc["added"] += 1
-                                cur_acc["streak"] += 1
-                                cur_acc["peer_floods"] = 0
-                                status_box["color"] = "#10B981"
-                                status_box["text"] = (
-                                    f"✅ اد شد: {stats_box['added']}/{target_n} | حریم بسته: {stats_box['privacy']} | تکراری: {stats_box['dup']}"
-                                )
-                                if base_dly > 0:
-                                    await asyncio.sleep(base_dly)
-                                else:
-                                    await asyncio.sleep(0.05)
+                            results = await asyncio.gather(*(try_add_one(cur_acc, uo) for uo in wave))
 
-                            elif res == "PRIVACY":
-                                if uid_s: tried_set.add(uid_s)
-                                stats_box["privacy"] += 1
-                                # مسیر جایگزین: ارسال لینک دعوت در پی‌وی در صورت روشن بودن
-                                if use_dm and invite_link:
-                                    dm_ok = await send_pipeline_msg(
-                                        cur_acc["client"], u_item, uid_s,
-                                        f"سلام 👋 دعوت شدی به گپ «{title}»:\n{invite_link}"
-                                    )
-                                    if dm_ok:
-                                        stats_box["dm_sent"] += 1
-                                status_box["color"] = "#10B981"
-                                status_box["text"] = (
-                                    f"✅ اد: {stats_box['added']}/{target_n} | 📩 پی‌وی: {stats_box['dm_sent']} | 🔒 حریم بسته: {stats_box['privacy']}"
-                                )
-                                await asyncio.sleep(0.05)
-
-                            elif res == "DUP":
-                                if uid_s: tried_set.add(uid_s)
-                                stats_box["dup"] += 1
-                                await asyncio.sleep(0.02)
-
-                            elif res == "GROUP_CAP":
-                                st["add_running"] = False
-                                tk.cancel()
-                                set_as(f"🛑 سقف اد مستقیم گپ «{title}» در سرور پر شد ({stats_box['added']} نفر اد شدند).", "#F59E0B")
-                                stop_everything = True
-                                break
-
-                            elif res == "NO_PERM":
-                                cur_acc["capped"] = True
-                                if cur_acc["is_main"] and len(avail) == 1:
+                            for uo, res in zip(wave, results):
+                                uid_s = extract_uid(uo)
+                                if res == "OK":
+                                    if uid_s: tried_set.add(uid_s)
+                                    stats_box["added"] += 1
+                                    cur_acc["added"] += 1
+                                    cur_acc["streak"] += 1
+                                    cur_acc["peer_floods"] = 0
+                                elif res in ("PRIVACY", "ERR"):
+                                    if uid_s: tried_set.add(uid_s)
+                                    stats_box["privacy"] += 1
+                                    if use_dm and invite_link:
+                                        dm_ok = await send_dm_invite(
+                                            cur_acc["client"], uo, uid_s,
+                                            f"سلام 👋 دعوت شدی به گپ «{title}»:\n{invite_link}"
+                                        )
+                                        if dm_ok:
+                                            stats_box["dm_sent"] += 1
+                                elif res == "DUP":
+                                    if uid_s: tried_set.add(uid_s)
+                                    stats_box["dup"] += 1
+                                elif res == "GROUP_CAP":
                                     st["add_running"] = False
                                     tk.cancel()
-                                    set_as(f"❌ دسترسی افزودن ممبر در «{title}» ندارید!", RED_NEON)
+                                    set_as(f"🛑 سقف اد مستقیم گپ «{title}» پر شد (✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}).", "#F59E0B")
                                     stop_everything = True
                                     break
-
-                            elif res.startswith("FLOOD:"):
-                                w_sec = min(int(res.split(":")[1]) + 1, 40)
-                                cur_acc["cooldown_until"] = time.monotonic() + w_sec
-                                rr_cursor += 1
-
-                            elif res == "PEER_FLOOD":
-                                cur_acc["peer_floods"] += 1
-                                if cur_acc["peer_floods"] >= 2 or len(avail) > 1:
+                                elif res == "NO_PERM":
                                     cur_acc["capped"] = True
+                                    if cur_acc["is_main"] and len(avail) == 1:
+                                        st["add_running"] = False
+                                        tk.cancel()
+                                        set_as(f"❌ دسترسی افزودن ممبر در «{title}» ندارید!", RED_NEON)
+                                        stop_everything = True
+                                        break
+                                elif res.startswith("FLOOD:"):
+                                    w_sec = min(int(res.split(":")[1]) + 1, 35)
+                                    cur_acc["cooldown_until"] = time.monotonic() + w_sec
                                     rr_cursor += 1
-                                else:
-                                    cur_acc["cooldown_until"] = time.monotonic() + 20.0
-                                    rr_cursor += 1
-                            else:
-                                stats_box["dup"] += 1
-                                await asyncio.sleep(0.02)
+                                elif res == "PEER_FLOOD":
+                                    cur_acc["peer_floods"] += 1
+                                    if cur_acc["peer_floods"] >= 2 or len(avail) > 1:
+                                        cur_acc["capped"] = True
+                                        rr_cursor += 1
+                                    else:
+                                        cur_acc["cooldown_until"] = time.monotonic() + 15.0
+                                        rr_cursor += 1
+
+                            err_hint = f" | خطا: {stats_box['last_err']}" if (stats_box["added"] == 0 and stats_box["last_err"]) else ""
+                            status_box["color"] = "#10B981"
+                            status_box["text"] = (
+                                f"⚡ اد: {stats_box['added']}/{target_n} | 📩 پی‌وی: {stats_box['dm_sent']} | ردشده: {stats_box['privacy'] + stats_box['dup']}{err_hint}"
+                            )
+
+                            if base_dly > 0:
+                                await asyncio.sleep(base_dly)
 
                     elapsed = max(0.05, time.monotonic() - t_start)
                     was_running = st["add_running"]
@@ -2326,11 +2323,14 @@ async def main(page: ft.Page):
                     flush_history()
 
                     if was_running and not stop_everything:
-                        dm_part = f" | 📩 دعوت پی‌وی: {stats_box['dm_sent']}" if stats_box["dm_sent"] > 0 else ""
-                        set_as(f"⚡ پایان در {elapsed:.1f}ث! ✅ اد شده: {stats_box['added']}{dm_part} | 🔒 حریم بسته: {stats_box['privacy']}", "#10B981")
-                        log(f"➕ اد ممبر به «{title}» انجام شد ({stats_box['added']} نفر) ✅", "#10B981")
+                        err_hint = f" ({stats_box['last_err']})" if (stats_box["added"] == 0 and stats_box["last_err"]) else ""
+                        set_as(
+                            f"⚡ پایان در {elapsed:.1f}ث! ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']} | ردشده: {stats_box['privacy'] + stats_box['dup']}{err_hint}",
+                            "#10B981",
+                        )
+                        log(f"➕ اد ممبر به «{title}» انجام شد (اد: {stats_box['added']} | پی‌وی: {stats_box['dm_sent']}) ✅", "#10B981")
                     elif not stop_everything and (stats_box["added"] > 0 or stats_box["dm_sent"] > 0):
-                        set_as(f"⛔ متوقف شد (✅ اد شده: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}).", "#F59E0B")
+                        set_as(f"⛔ متوقف شد (✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}).", "#F59E0B")
                 except Exception as ex:
                     st["add_running"] = False
                     tk.cancel()
@@ -2341,7 +2341,7 @@ async def main(page: ft.Page):
                         if not ac_slot["is_main"]:
                             try: await ac_slot["client"].disconnect()
                             except Exception: pass
-                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "🚀 شروع اد ممبر جریانی (بدون لگ)", RED_PRIMARY; up_ctrl(abtn)
+                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "⚡ شروع اد ممبر ۰ ثانیه‌ای", RED_PRIMARY; up_ctrl(abtn)
 
             async def _tog_add(e):
                 if st["add_running"]:
@@ -2353,7 +2353,8 @@ async def main(page: ft.Page):
                     set_as("❌ ابتدا گپ یا کانال مقصد را انتخاب کنید!", RED_NEON)
                     return
                 st["add_count"] = cnt_in.value or "100"
-                st["add_delay"] = dly_in.value or "0.5"
+                st["add_delay"] = dly_in.value or "0"
+                st["add_custom_link"] = link_in.value or ""
                 st["add_running"] = True
                 al_lbl.value, abtn.bgcolor = "⛔ توقف عملیات", RED_DARK
                 up_ctrl(abtn)
@@ -2365,7 +2366,7 @@ async def main(page: ft.Page):
             fc, _ = make_btn("📢 کانال‌ها", bind_async(_set_aflt, "channel"), bgcolor=RED_PRIMARY if st["add_filter"] == "channel" else BG_INPUT, height=32, expand=True)
             rd_btn, _ = make_btn("🔄 بروزرسانی لیست‌ها", _rel_all_lists, height=38, expand=True)
             clr_btn, _ = make_btn("🧹 ریست حافظه قبلی", _clear_add_cache, bgcolor=RED_DARK, height=38, expand=True)
-            abtn, al_lbl = make_btn("⛔ توقف عملیات" if st["add_running"] else "🚀 شروع اد ممبر جریانی (بدون لگ)", _tog_add, bgcolor=RED_DARK if st["add_running"] else RED_PRIMARY, height=46)
+            abtn, al_lbl = make_btn("⛔ توقف عملیات" if st["add_running"] else "⚡ شروع اد ممبر ۰ ثانیه‌ای", _tog_add, bgcolor=RED_DARK if st["add_running"] else RED_PRIMARY, height=46)
             draw_dests()
             return ft.Column(spacing=8, controls=[
                 ft.Container(
@@ -2392,6 +2393,7 @@ async def main(page: ft.Page):
                         sel_lbl,
                         d_col,
                         ft.Row(spacing=6, controls=[cnt_in, dly_in]),
+                        link_in,
                         dm_card,
                         abtn,
                         a_stat,
