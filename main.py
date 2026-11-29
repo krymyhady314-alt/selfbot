@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.5.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
@@ -428,7 +428,7 @@ async def main(page: ft.Page):
     st = {
         "client": None, "plan": "pro", "my_ids": set(), "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
         "last_clock_min": "", "last_clock_sync_str": "هنوز آپدیت نشده", "last_net_ok": 0.0, "last_rec_ts": 0.0,
-        "active_tab": "chats", "chat_filter": "all", "dialogs": [], "dialogs_loading": True,
+        "active_tab": "chats", "chat_filter": "all", "dialogs": [], "dialogs_loading": True, "on_dlg_cb": None,
         "selected_targets": {}, "active_target": "", "recent_messages": [], "reply_to_id": None, "reply_to_preview": "", "reply_chat_id": "",
         "multi_messages": load_json(SAVED_MSGS_FILE, ["سلام!", "چطوری؟", "خوبی؟", "چه خبر؟", "پیام تست V3X"]),
         "multi_rounds": "10", "multi_rate": "10", "multi_delay": "0", "multi_running": False, "multi_status": "آماده ارسال چندتایی",
@@ -590,6 +590,29 @@ async def main(page: ft.Page):
                 except Exception: pass
         return []
 
+    async def fetch_dialogs(lim: int = 150) -> list[dict]:
+        c = get_client()
+        st["dialogs_loading"] = True; items = []
+        try:
+            await ensure_online(c)
+            for d in await get_dialogs_list(c, lim):
+                ent = getattr(d, "entity", None)
+                inp = getattr(d, "input_entity", None)
+                cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None) or getattr(d, "chat_id", None)
+                if cid is None: continue
+                title = getattr(d, "name", None) or getattr(d, "title", None) or (getattr(ent, "title", None) or getattr(ent, "first_name", None) if ent else None) or str(cid)
+                cs, iu, ig, ic = str(cid), getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                if inp is not None: st["entity_cache"][cs] = inp
+                elif ent is not None: st["entity_cache"][cs] = ent
+                st["dialog_entities"][cs] = {"entity": ent, "input": inp, "raw_id": getattr(ent, "id", None) if ent else None}
+                kind = "pv" if (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) else ("channel" if (cs.startswith("c0") or (ic and (getattr(ent, "broadcast", False) or not getattr(ent, "megagroup", False)) and not ig)) else "group")
+                items.append({"id": cs, "title": str(title), "kind": kind})
+        except Exception as ex: log(f"خطا در دریافت چت‌ها: {ex}", RED_NEON)
+        st["dialogs_loading"], st["dialogs"] = False, items
+        cb = st.get("on_dlg_cb")
+        if callable(cb): cb()
+        return items
+
     async def get_msgs_list(c, peer, lim: int = 15) -> list:
         for mn in ("get_messages", "iter_messages", "get_history"):
             fn = getattr(c, mn, None)
@@ -601,7 +624,6 @@ async def main(page: ft.Page):
         return []
 
     async def join_group_by_link(c, link: str) -> tuple[str, object]:
-        """عضویت خودکار در لینک گپ استخراج‌شده از لینکدونی."""
         inv_hash = extract_invite_hash(link)
         if not inv_hash:
             return "ERR", None
@@ -667,7 +689,6 @@ async def main(page: ft.Page):
         return "ERR", None
 
     async def mute_and_archive_chat(c, peer_obj):
-        """میوت کردن کامل اعلان‌ها و انتقال گپ عضو‌شده به بایگانی (Archive)."""
         if peer_obj is None:
             return
         inp = peer_obj
@@ -681,7 +702,6 @@ async def main(page: ft.Page):
                         break
                 except Exception: pass
 
-        # ۱) میوت کردن (Mute)
         muted_ok = False
         for mn in ("mute_chat", "mute", "update_notify_settings", "edit_notify_settings"):
             fn = getattr(c, mn, None)
@@ -707,7 +727,6 @@ async def main(page: ft.Page):
                     if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=5.0)
             except Exception: pass
 
-        # ۲) انتقال به بایگانی (Archive - folder_id = 1)
         arch_ok = False
         for mn in ("archive_chat", "archive", "edit_folder", "move_to_folder"):
             fn = getattr(c, mn, None)
@@ -850,7 +869,6 @@ async def main(page: ft.Page):
         return members, cands
 
     async def harvest_deep_pool(c, target_cid: str, my_ids: set[str], max_needed: int = 100, priority_cids: list | None = None, linkdoni_cids: set | None = None, status_cb=None) -> list:
-        """استخراج عمیق چت‌کننده‌ها از گپ‌های تازه‌عضوشده و سایر گپ‌ها (بدون اسکن لینکدونی‌ها)."""
         await fetch_dialogs(150)
 
         hist_map = load_json(ADD_HISTORY_FILE, {})
@@ -1094,28 +1112,7 @@ async def main(page: ft.Page):
             st["active_tab"] = "chats"
         plan_title = "👑 V3X Ultra" if is_ultra else "⚡ V3X Pro"
         log(f"سلف‌بات {'آلترا' if is_ultra else 'پرو'} با موفقیت متصل شد ✅", "#10B981")
-        body_host, on_dlg_cb = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH), None
-
-        async def fetch_dialogs(lim: int = 150) -> list[dict]:
-            st["dialogs_loading"] = True; items = []
-            try:
-                await ensure_online(c)
-                for d in await get_dialogs_list(c, lim):
-                    ent = getattr(d, "entity", None)
-                    inp = getattr(d, "input_entity", None)
-                    cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None) or getattr(d, "chat_id", None)
-                    if cid is None: continue
-                    title = getattr(d, "name", None) or getattr(d, "title", None) or (getattr(ent, "title", None) or getattr(ent, "first_name", None) if ent else None) or str(cid)
-                    cs, iu, ig, ic = str(cid), getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
-                    if inp is not None: st["entity_cache"][cs] = inp
-                    elif ent is not None: st["entity_cache"][cs] = ent
-                    st["dialog_entities"][cs] = {"entity": ent, "input": inp, "raw_id": getattr(ent, "id", None) if ent else None}
-                    kind = "pv" if (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) else ("channel" if (cs.startswith("c0") or (ic and (getattr(ent, "broadcast", False) or not getattr(ent, "megagroup", False)) and not ig)) else "group")
-                    items.append({"id": cs, "title": str(title), "kind": kind})
-            except Exception as ex: log(f"خطا در دریافت چت‌ها: {ex}", RED_NEON)
-            st["dialogs_loading"], st["dialogs"] = False, items
-            if callable(on_dlg_cb): on_dlg_cb()
-            return items
+        body_host = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
         async def fetch_msgs(raw: str, lim: int = 15) -> list[dict]:
             msgs, tgt = [], (raw or "").strip()
@@ -1151,7 +1148,6 @@ async def main(page: ft.Page):
         # تب ۱: چت‌ها
         # ==========================================
         def build_chats():
-            nonlocal on_dlg_cb
             tb = ft.TextField(label="آیدی یا شناسه چت", value=st["active_target"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: set_tgt(e.control.value or ""))
             cc, mc = ft.Column(spacing=6, height=160, scroll=ft.ScrollMode.AUTO), ft.Column(spacing=6, height=175, scroll=ft.ScrollMode.AUTO)
             cl = ft.Text(f"چت‌های انتخاب‌شده: {len(st['selected_targets'])}", size=12, color=RED_LIGHT)
@@ -1196,7 +1192,7 @@ async def main(page: ft.Page):
             async def _clr_all(e):
                 st["selected_targets"].clear(); set_tgt(""); st["recent_messages"].clear(); tb.value = ""; cl.value = "چت‌های انتخاب‌شده: 0"; rh.controls = [rep_banner(draw_m)]; draw_c(); draw_m(); safe_up()
 
-            on_dlg_cb = lambda: (draw_c(), safe_up())
+            st["on_dlg_cb"] = lambda: (draw_c(), safe_up())
             fa, _ = make_btn("همه", bind_async(_flt, "all"), bgcolor=RED_PRIMARY if st["chat_filter"] == "all" else BG_INPUT, height=34, expand=True)
             fp, _ = make_btn("👤 پی‌وی", bind_async(_flt, "pv"), bgcolor=RED_PRIMARY if st["chat_filter"] == "pv" else BG_INPUT, height=34, expand=True)
             fg, _ = make_btn("👥 گپ‌ها", bind_async(_flt, "group"), bgcolor=RED_PRIMARY if st["chat_filter"] == "group" else BG_INPUT, height=34, expand=True)
@@ -1402,7 +1398,6 @@ async def main(page: ft.Page):
         # تب اختصاصی آلترا ۱: ریم کامل ممبرهای گپ
         # ==========================================
         def build_kick_all():
-            nonlocal on_dlg_cb
             gid_in = ft.TextField(label="شناسه یا آیدی گپ انتخاب‌شده", value=st["kick_target_id"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: st.update({"kick_target_id": (e.control.value or "").strip(), "kick_has_perm": None, "kick_cached_cid": "", "kick_cached_members": []}))
             g_col = ft.Column(spacing=6, height=185, scroll=ft.ScrollMode.AUTO)
             sel_info = ft.Text(
@@ -1604,7 +1599,7 @@ async def main(page: ft.Page):
                 up_ctrl(kbtn)
                 asyncio.create_task(run_kick_all())
 
-            on_dlg_cb = lambda: (draw_groups(), safe_up())
+            st["on_dlg_cb"] = lambda: (draw_groups(), safe_up())
             rg_btn, _ = make_btn("🔄 بروزرسانی لیست گپ‌ها", _rel_groups, height=38, expand=True)
             chk_btn, _ = make_btn("🔍 بررسی مجدد ممبرها", lambda e: inspect_group((gid_in.value or st["kick_target_id"] or "").strip(), st["kick_target_title"] or (gid_in.value or "").strip()), bgcolor=RED_DARK, height=38, expand=True)
             kbtn, kl = make_btn("⛔ توقف ریم ممبرها" if st["kick_running"] else "🗑️ ریم کامل کل ممبرهای گپ", _tog_kick, bgcolor=RED_DARK if st["kick_running"] else RED_PRIMARY, height=46)
@@ -1626,9 +1621,6 @@ async def main(page: ft.Page):
         # تب اختصاصی آلترا ۲: اد ممبر + اسکن لینکدونی + جوین + میوت + بایگانی
         # ==========================================
         def build_add_members():
-            nonlocal on_dlg_cb
-
-            # --- بخش ۱: لیست جداگانه انتخاب لینکدونی‌ها ---
             ld_col = ft.Column(spacing=6, height=145, scroll=ft.ScrollMode.AUTO)
             ld_sel_lbl = ft.Text(
                 f"📢 لینکدونی‌های انتخاب‌شده: {len(st['selected_linkdonis'])} مورد",
@@ -1703,7 +1695,6 @@ async def main(page: ft.Page):
             ld_clr, _ = make_btn("پاک کردن", _clr_linkdonis, color=RED_NEON, kind="text")
             draw_linkdonis()
 
-            # --- بخش ۲: انتخاب مقصد اد ممبر ---
             tid_in = ft.TextField(label="شناسه یا آیدی گپ/کانال مقصد", value=st["add_target_id"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: st.update({"add_target_id": (e.control.value or "").strip()}))
             d_col = ft.Column(spacing=6, height=145, scroll=ft.ScrollMode.AUTO)
             sel_lbl = ft.Text(
@@ -1711,7 +1702,6 @@ async def main(page: ft.Page):
                 size=12, color="#10B981" if st["add_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
             )
 
-            # --- بخش ۳: مدیریت اکانت‌های کمکی ---
             accs_list_col = ft.Column(spacing=4)
             accs_count_lbl = ft.Text("", size=12, color="#F59E0B", weight=ft.FontWeight.BOLD)
             ex_phone_in = ft.TextField(label="شماره اکانت کمکی (اختیاری - افزایش سقف روزانه)", value=st["extra_login_phone"], hint_text="0912... یا +1...", keyboard_type=ft.KeyboardType.PHONE, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
@@ -2010,9 +2000,6 @@ async def main(page: ft.Page):
                     main_ids = await get_my_ids(c)
                     all_my_ids = set(main_ids)
 
-                    # ====================================================
-                    # مرحله ۱: اسکن لینکدونی‌ها -> عضویت -> میوت -> بایگانی
-                    # ====================================================
                     if use_ld and linkdoni_ids:
                         extracted_links = []
                         seen_l = set()
@@ -2075,9 +2062,6 @@ async def main(page: ft.Page):
                     if not st["add_running"]:
                         return
 
-                    # ====================================================
-                    # مرحله ۲: آماده‌سازی اکانت اصلی و اکانت‌های کمکی
-                    # ====================================================
                     main_peers = await get_peer_candidates(c, cid)
                     active_accs.append({
                         "idx": 1,
@@ -2138,9 +2122,6 @@ async def main(page: ft.Page):
                             except Exception:
                                 pass
 
-                    # ====================================================
-                    # مرحله ۳: استخراج چت‌کننده‌ها از گپ‌های تازه‌عضوشده و بقیه گپ‌ها
-                    # ====================================================
                     set_as(f"🔍 استخراج چت‌کننده‌های فعال برای «{title}»...", "#F59E0B")
                     candidates = await harvest_deep_pool(
                         c, cid, all_my_ids, target_n,
@@ -2152,9 +2133,6 @@ async def main(page: ft.Page):
                         set_as("⚠️ کاربر جدیدی در گپ‌ها برای اد یافت نشد (لینکدونی جدید انتخاب کنید یا حافظه را ریست کنید).", "#F59E0B")
                         return
 
-                    # ====================================================
-                    # مرحله ۴: اجرای اد ممبر تا رسیدن به تعداد هدف (مثلاً ۱۰۰ نفر)
-                    # ====================================================
                     async def add_with_account(acc_slot: dict, raw_u) -> str:
                         ac_client = acc_slot["client"]
                         uid_str = extract_uid(raw_u)
@@ -2321,7 +2299,7 @@ async def main(page: ft.Page):
                 up_ctrl(abtn)
                 asyncio.create_task(run_add_members())
 
-            on_dlg_cb = lambda: (draw_linkdonis(), draw_dests(), safe_up())
+            st["on_dlg_cb"] = lambda: (draw_linkdonis(), draw_dests(), safe_up())
             fa, _ = make_btn("همه", bind_async(_set_aflt, "all"), bgcolor=RED_PRIMARY if st["add_filter"] == "all" else BG_INPUT, height=32, expand=True)
             fg, _ = make_btn("👥 گپ‌ها", bind_async(_set_aflt, "group"), bgcolor=RED_PRIMARY if st["add_filter"] == "group" else BG_INPUT, height=32, expand=True)
             fc, _ = make_btn("📢 کانال‌ها", bind_async(_set_aflt, "channel"), bgcolor=RED_PRIMARY if st["add_filter"] == "channel" else BG_INPUT, height=32, expand=True)
