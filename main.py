@@ -1412,6 +1412,302 @@ async def main(page: ft.Page):
         # تب ۵: بات مدیریت گپ (عضویت با تایید + خروج خودکار پس از پایان لایسنس)
         # ==========================================
         def build_group_bot():
+            gb_col = ft.Column(spacing=5, height=140, scroll=ft.ScrollMode.AUTO)
+            if not grp_bot_cfg.get("bot_id"):
+                grp_bot_cfg["bot_id"] = "@V3X_BOT"
+                save_json(GRP_BOT_FILE, grp_bot_cfg)
+
+            bot_id_in = ft.TextField(
+                label="آیدی یا شناسه اکانت بات مدیریت گپ",
+                value=grp_bot_cfg.get("bot_id", "@V3X_BOT"),
+                hint_text="@V3X_BOT",
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: (grp_bot_cfg.update({"bot_id": (e.control.value or "").strip()}), save_json(GRP_BOT_FILE, grp_bot_cfg)),
+            )
+            gb_link_in = ft.TextField(
+                label="لینک دعوت گپ (خودکار کپی می‌شود یا دستی وارد کنید)",
+                value=st.get("gbot_invite_link", ""),
+                hint_text="https://splus.ir/joinchat/...",
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: st.update({"gbot_invite_link": (e.control.value or "").strip()}),
+            )
+            sel_gb_lbl = ft.Text(
+                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
+                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
+            )
+            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
+            act_col = ft.Column(spacing=5)
+
+            async def _fetch_any_invite_link(cli, raw_cid: str, peers: list) -> str:
+                info = st["dialog_entities"].get(raw_cid, {})
+                for obj in [info.get("entity"), info.get("input")] + list(peers):
+                    if obj is None or isinstance(obj, (int, str)):
+                        continue
+                    for attr in ("invite_link", "link", "join_link"):
+                        val = getattr(obj, attr, None)
+                        if isinstance(val, str) and "http" in val:
+                            return val.strip()
+                    uname = getattr(obj, "username", None)
+                    if isinstance(uname, str) and uname.strip():
+                        return f"https://splus.ir/{uname.strip().lstrip('@')}"
+
+                helper_fn = globals().get("get_export_invite_link") or locals().get("get_export_invite_link")
+                if callable(helper_fn):
+                    try:
+                        res = await helper_fn(cli, peers)
+                        if res and "http" in str(res):
+                            return str(res).strip()
+                    except Exception:
+                        pass
+
+                mnames = [
+                    "export_chat_invite_link", "get_chat_invite_link",
+                    "create_chat_invite_link", "get_invite_link", "export_invite"
+                ]
+                for mn in dir(cli):
+                    if not mn.startswith("_") and ("invite" in mn.lower() or "link" in mn.lower()) and mn not in mnames:
+                        mnames.append(mn)
+
+                for p in peers[:3]:
+                    for mn in mnames:
+                        fn = getattr(cli, mn, None)
+                        if callable(fn):
+                            try:
+                                r = fn(p)
+                                if inspect.isawaitable(r):
+                                    r = await asyncio.wait_for(r, timeout=5.0)
+                                if isinstance(r, str) and "http" in r:
+                                    return r.strip()
+                                for attr in ("link", "invite_link", "url"):
+                                    v = getattr(r, attr, None) if not isinstance(r, dict) else r.get(attr)
+                                    if isinstance(v, str) and "http" in v:
+                                        return v.strip()
+                            except Exception:
+                                continue
+
+                for mp in ("splusthon.tl.functions.messages", "splusthon.functions.messages"):
+                    try:
+                        req = getattr(importlib.import_module(mp), "ExportChatInviteRequest", None)
+                        if req:
+                            for p in peers[:2]:
+                                try:
+                                    r = await asyncio.wait_for(cli(req(p)), timeout=5.0)
+                                    for attr in ("link", "invite_link"):
+                                        v = getattr(r, attr, None)
+                                        if isinstance(v, str) and "http" in v:
+                                            return v.strip()
+                                except Exception:
+                                    pass
+                    except Exception:
+                        pass
+                return ""
+
+            def draw_gb_groups():
+                gb_col.controls.clear()
+                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
+                if not groups:
+                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
+                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
+                    return
+                for it in groups[:35]:
+                    cid, title = it["id"], it["title"]
+                    sel = st["gbot_target_id"] == cid
+                    gb_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_gb_grp, cid, title),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
+                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
+                        ]),
+                    ))
+
+            async def _pick_gb_grp(e, cid: str, title: str):
+                st.update({"gbot_target_id": cid, "gbot_target_title": title})
+                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
+                draw_gb_groups()
+                safe_up()
+                try:
+                    cli = get_client()
+                    await ensure_online(cli, False)
+                    peers = await get_peer_candidates(cli, cid)
+                    lk = await _fetch_any_invite_link(cli, cid, peers)
+                    if lk:
+                        st["gbot_invite_link"] = lk
+                        gb_link_in.value = lk
+                        try:
+                            page.set_clipboard(lk)
+                        except Exception:
+                            pass
+                        gb_stat.value, gb_stat.color = f"🔗 لینک گپ کپی شد: {lk}", "#10B981"
+                        safe_up()
+                except Exception:
+                    pass
+
+            def draw_active_gb():
+                act_col.controls.clear()
+                ag = grp_bot_cfg.get("active_groups", [])
+                if not ag:
+                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
+                    return
+                for idx, item in enumerate(ag):
+                    rem_b, _ = make_btn("لغو", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
+                    act_col.controls.append(ft.Container(
+                        padding=ft.Padding.all(8),
+                        border_radius=ft.BorderRadius.all(8),
+                        bgcolor=BG_INPUT,
+                        border=ft.Border.all(1, "#10B981"),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Column(spacing=1, expand=True, controls=[
+                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
+                            ]),
+                            rem_b,
+                        ]),
+                    ))
+
+            async def _remove_gb_grp(e, idx: int):
+                ag = grp_bot_cfg.get("active_groups", [])
+                if 0 <= idx < len(ag):
+                    removed = ag.pop(idx)
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+                    safe_up()
+                    try:
+                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                        async with httpx.AsyncClient(timeout=10.0) as http:
+                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": removed.get("id")})
+                    except Exception:
+                        pass
+
+            async def _activate_group_bot(e):
+                cid = st["gbot_target_id"]
+                title = st["gbot_target_title"] or cid
+                if not cid:
+                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ انتخاب کنید!", RED_NEON; safe_up(); return
+
+                confirm_gb_btn.disabled = True
+                gb_stat.value, gb_stat.color = "⏳ در حال کپی لینک گپ و ارسال به بات...", "#F59E0B"
+                safe_up()
+                try:
+                    cli = get_client()
+                    await ensure_online(cli, False)
+                    peers = await get_peer_candidates(cli, cid)
+                    inv_link = (gb_link_in.value or "").strip()
+                    if not inv_link or "http" not in inv_link:
+                        inv_link = await _fetch_any_invite_link(cli, cid, peers)
+                    if inv_link:
+                        st["gbot_invite_link"] = inv_link
+                        gb_link_in.value = inv_link
+                        try:
+                            page.set_clipboard(inv_link)
+                        except Exception:
+                            pass
+
+                    bot_uid = (bot_id_in.value or "@V3X_BOT").strip()
+                    if bot_uid:
+                        try:
+                            b_ent = await resolve_peer(cli, bot_uid)
+                            itc = getattr(cli, "invite_to_channel", None)
+                            acu = getattr(cli, "add_chat_user", None)
+                            if callable(itc):
+                                r = itc(peers[0], [b_ent])
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
+                            elif callable(acu):
+                                r = acu(peers[0], b_ent, 10)
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
+                        except Exception:
+                            pass
+
+                    if not inv_link:
+                        gb_stat.value, gb_stat.color = "⚠️ لینک گپ خودکار دریافت نشد (احتمالاً ادمین نیستید)؛ لینک گپ را در کادر بالا پیست کنید و دوباره تایید بزنید.", "#F59E0B"
+                        confirm_gb_btn.disabled = False
+                        safe_up()
+                        return
+
+                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                    exp_str = "مطابق اعتبار لایسنس"
+                    async with httpx.AsyncClient(timeout=12.0) as http:
+                        resp = await http.post(
+                            f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
+                            json={
+                                "key": lic_k,
+                                "hwid": did,
+                                "group_id": cid,
+                                "group_title": title,
+                                "invite_link": inv_link,
+                                "bot_id": bot_uid,
+                            },
+                        )
+                        data = resp.json()
+                        if not data.get("ok"):
+                            gb_stat.value, gb_stat.color = f"❌ {data.get('error', 'خطا در ثبت گپ')}", RED_NEON
+                            confirm_gb_btn.disabled = False
+                            safe_up()
+                            return
+                        if data.get("expires_at"):
+                            exp_str = str(data["expires_at"])[:16].replace("T", " ")
+
+                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
+                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
+                    grp_bot_cfg["active_groups"] = ag
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+                    gb_stat.value, gb_stat.color = f"✅ لینک کپی و به بات ارسال شد! بات ظرف ۱۵ ثانیه در «{title}» عضو می‌شود.", "#10B981"
+                    log(f"🛡️ بات مدیریت گپ برای «{title}» فعال شد ✅", "#10B981")
+                except Exception as ex:
+                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
+                finally:
+                    confirm_gb_btn.disabled = False
+                    safe_up()
+
+            async def _rel_gb(e):
+                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"; safe_up()
+                await fetch_dialogs(120)
+                draw_gb_groups()
+                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها به‌روز شد.", "#10B981"
+                safe_up()
+
+            confirm_gb_btn, _ = make_btn("✅ تایید و عضویت بات در گپ", _activate_group_bot, bgcolor=RED_PRIMARY, height=44)
+            rel_gb_btn, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, bgcolor=RED_DARK, height=34)
+
+            draw_gb_groups()
+            draw_active_gb()
+            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
+
+            return ft.Column(spacing=8, controls=[
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            rel_gb_btn,
+                        ]),
+                        bot_id_in,
+                        gb_link_in,
+                        sel_gb_lbl,
+                        gb_col,
+                        confirm_gb_btn,
+                        gb_stat,
+                    ]),
+                ),
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
+                    content=ft.Column(spacing=6, controls=[
+                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
+                        act_col,
+                    ]),
+                ),
+            ])
+        # ==========================================
+        def build_group_bot():
             gb_col = ft.Column(spacing=5, height=145, scroll=ft.ScrollMode.AUTO)
             bot_id_in = ft.TextField(
                 label="آیدی یا شناسه اکانت بات مدیریت گپ",
@@ -1929,16 +2225,27 @@ async def main(page: ft.Page):
                 ]),
             )
 
-            fwd_msg_in = ft.TextField(
-                label="متن پیام برای فوروارد خودکار به همه گپ‌ها",
-                value=fwd_meta.get("text", ""),
-                multiline=True,
-                min_lines=3,
-                max_lines=5,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: (fwd_meta.update({"text": e.control.value or ""}), save_json(FWD_META_FILE, fwd_meta)),
+            st.setdefault("fwd_dialogs", [])
+            st.setdefault("fwd_filter", "all")
+            st.setdefault("fwd_src_id", str(fwd_meta.get("src_chat_id", "")))
+            st.setdefault("fwd_src_title", str(fwd_meta.get("src_chat_title", "")))
+            st.setdefault("fwd_src_msgs", [])
+
+            fwd_chats_col = ft.Column(spacing=4, height=125, scroll=ft.ScrollMode.AUTO)
+            fwd_msgs_col = ft.Column(spacing=4, height=145, scroll=ft.ScrollMode.AUTO)
+
+            def _fwd_sel_summary() -> str:
+                if fwd_meta.get("src_chat_id") and fwd_meta.get("src_msg_id"):
+                    return f"✅ پیام انتخاب‌شده: «{fwd_meta.get('src_msg_preview', 'پیام')}» از «{fwd_meta.get('src_chat_title', '')}» (#{fwd_meta.get('src_msg_id')})"
+                return "⚠️ ابتدا یک چنل، گپ یا پی‌وی و سپس یکی از پیام‌های آن را انتخاب کنید"
+
+            sel_fwd_lbl = ft.Text(
+                _fwd_sel_summary(),
+                size=12,
+                color="#10B981" if (fwd_meta.get("src_chat_id") and fwd_meta.get("src_msg_id")) else "#F59E0B",
+                weight=ft.FontWeight.W_600,
             )
+
             fwd_min_in = ft.TextField(
                 label="فاصله زمانی بین هر دور فوروارد (دقیقه - مثلاً 5)",
                 value=str(fwd_meta.get("interval_min", "5")),
@@ -1953,6 +2260,176 @@ async def main(page: ft.Page):
             def set_fs(t: str, col: str = "#10B981"):
                 st["fwd_status"] = t; f_stat.value, f_stat.color = t, col; up_ctrl(f_stat)
 
+            def _classify_dialog(d):
+                ent = getattr(d, "entity", None)
+                cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
+                if cid is None:
+                    return None
+                cs = str(cid)
+                title = (
+                    getattr(d, "name", None)
+                    or getattr(d, "title", None)
+                    or (getattr(ent, "title", None) if ent else None)
+                    or (f"{getattr(ent, 'first_name', '') or ''} {getattr(ent, 'last_name', '') or ''}".strip() if ent else "")
+                    or cs
+                )
+                iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                if cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig):
+                    kind = "channel"
+                elif iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic):
+                    kind = "user"
+                else:
+                    kind = "group"
+                return {
+                    "id": cs,
+                    "title": str(title).strip() or cs,
+                    "kind": kind,
+                    "entity": ent,
+                    "input": getattr(d, "input_entity", None) or ent or cid,
+                }
+
+            def draw_fwd_chats():
+                fwd_chats_col.controls.clear()
+                flt = st.get("fwd_filter", "all")
+                items = [x for x in st["fwd_dialogs"] if flt == "all" or x["kind"] == flt]
+                if not items:
+                    fwd_chats_col.controls.append(ft.Text("روی «🔄 دریافت چنل/گپ/پی‌وی» بزنید.", size=11, color=TEXT_MUTED))
+                    return
+                icons = {"channel": "📢", "group": "👥", "user": "👤"}
+                for it in items[:45]:
+                    cid, title, kind = it["id"], it["title"], it["kind"]
+                    sel = str(st.get("fwd_src_id", "")) == cid
+                    fwd_chats_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_fwd_chat, it),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"{icons.get(kind, '💬')} {title}", size=12, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
+                            ft.Text("✅ انتخاب‌شده" if sel else "مشاهده پیام‌ها", size=11, color="#10B981" if sel else "#64748B"),
+                        ]),
+                    ))
+
+            def draw_fwd_msgs():
+                fwd_msgs_col.controls.clear()
+                msgs = st.get("fwd_src_msgs", [])
+                if not msgs:
+                    fwd_msgs_col.controls.append(ft.Text("پس از انتخاب چنل، گپ یا پی‌وی، پیام‌های اخیر اینجا نمایش داده می‌شوند.", size=11, color=TEXT_MUTED))
+                    return
+                cur_mid = str(fwd_meta.get("src_msg_id", ""))
+                cur_cid = str(fwd_meta.get("src_chat_id", ""))
+                for m in msgs:
+                    mid_s = str(m["id"])
+                    sel = (cur_mid == mid_s and cur_cid == str(st.get("fwd_src_id", "")))
+                    fwd_msgs_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_fwd_msg, m),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"#{mid_s} | {m['preview']}", size=12, color=TEXT_WHITE, expand=True, max_lines=2),
+                            ft.Text("✅ انتخاب" if sel else "انتخاب پیام", size=11, color="#10B981" if sel else "#F59E0B"),
+                        ]),
+                    ))
+
+            async def _set_fwd_flt(e, flt_val: str):
+                st["fwd_filter"] = flt_val
+                draw_fwd_chats()
+                safe_up()
+
+            async def _load_fwd_dialogs(e=None):
+                if not is_locked:
+                    set_fs("❌ ابتدا اکانت فوروارد باید توسط مدیریت ثبت و قفل شود.", RED_NEON)
+                    return
+                set_fs("⏳ در حال دریافت لیست چنل‌ها، گپ‌ها و پی‌وی‌ها...", "#F59E0B")
+                fc = None
+                try:
+                    fc = create_splus_client(FWD_SESSION_PATH)
+                    await asyncio.wait_for(fc.connect(), timeout=12.0)
+                    raw_dlgs = await get_dialogs_list(fc, 150)
+                    parsed = []
+                    for d in raw_dlgs:
+                        item = _classify_dialog(d)
+                        if item:
+                            parsed.append(item)
+                    st["fwd_dialogs"] = parsed
+                    draw_fwd_chats()
+                    set_fs(f"✅ {len(parsed)} چت (چنل/گپ/پی‌وی) بارگذاری شد.", "#10B981")
+                except Exception as ex:
+                    set_fs(f"❌ خطا در دریافت چت‌ها: {ex}", RED_NEON)
+                finally:
+                    if fc is not None:
+                        try: await fc.disconnect()
+                        except Exception: pass
+                    safe_up()
+
+            async def _pick_fwd_chat(e, chat_item: dict):
+                st["fwd_src_id"] = chat_item["id"]
+                st["fwd_src_title"] = chat_item["title"]
+                draw_fwd_chats()
+                set_fs(f"⏳ در حال دریافت پیام‌های «{chat_item['title']}»...", "#F59E0B")
+                fc = None
+                try:
+                    fc = create_splus_client(FWD_SESSION_PATH)
+                    await asyncio.wait_for(fc.connect(), timeout=12.0)
+                    peer = chat_item.get("input") or chat_item.get("entity") or (int(chat_item["id"]) if chat_item["id"].lstrip("-").isdigit() else chat_item["id"])
+                    raw_msgs = []
+                    for mn in ("get_messages", "get_history", "iter_messages"):
+                        fn = getattr(fc, mn, None)
+                        if callable(fn):
+                            try:
+                                r = fn(peer, limit=20)
+                                raw_msgs = await to_list(r, timeout=8.0)
+                                if raw_msgs:
+                                    break
+                            except TypeError:
+                                try:
+                                    r = fn(peer, 20)
+                                    raw_msgs = await to_list(r, timeout=8.0)
+                                    if raw_msgs:
+                                        break
+                                except Exception:
+                                    pass
+                            except Exception:
+                                pass
+                    parsed_msgs = []
+                    for m in raw_msgs[:20]:
+                        mid = getattr(m, "id", None) if not isinstance(m, dict) else m.get("id")
+                        if mid is None:
+                            continue
+                        txt = (getattr(m, "text", None) or getattr(m, "message", None)) if not isinstance(m, dict) else (m.get("text") or m.get("message"))
+                        if not txt:
+                            media = getattr(m, "media", None) if not isinstance(m, dict) else m.get("media")
+                            txt = "📎 پیام رسانه‌ای / فایل / استیکر" if media else "پیام بدون متن"
+                        prev = str(txt).replace("\n", " ").strip()[:55]
+                        parsed_msgs.append({"id": mid, "preview": prev})
+                    st["fwd_src_msgs"] = parsed_msgs
+                    draw_fwd_msgs()
+                    set_fs(f"✅ {len(parsed_msgs)} پیام از «{chat_item['title']}» دریافت شد؛ روی پیام دلخواه بزنید.", "#10B981")
+                except Exception as ex:
+                    set_fs(f"❌ خطا در دریافت پیام‌ها: {ex}", RED_NEON)
+                finally:
+                    if fc is not None:
+                        try: await fc.disconnect()
+                        except Exception: pass
+                    safe_up()
+
+            async def _pick_fwd_msg(e, msg_item: dict):
+                fwd_meta["src_chat_id"] = str(st.get("fwd_src_id", ""))
+                fwd_meta["src_chat_title"] = str(st.get("fwd_src_title", ""))
+                fwd_meta["src_msg_id"] = msg_item["id"]
+                fwd_meta["src_msg_preview"] = msg_item["preview"]
+                save_json(FWD_META_FILE, fwd_meta)
+                sel_fwd_lbl.value = _fwd_sel_summary()
+                sel_fwd_lbl.color = "#10B981"
+                draw_fwd_msgs()
+                set_fs("✅ پیام برای فوروارد خودکار انتخاب شد.", "#10B981")
+                safe_up()
+
             async def run_auto_fwd():
                 fc = None
                 try:
@@ -1964,73 +2441,77 @@ async def main(page: ft.Page):
                         return
 
                     while st["fwd_running"]:
-                        msg_txt = (fwd_meta.get("text") or "").strip()
+                        src_cid = str(fwd_meta.get("src_chat_id") or "").strip()
+                        src_mid = fwd_meta.get("src_msg_id")
                         try:
                             mins = max(1, int(fwd_meta.get("interval_min") or 5))
                         except ValueError:
                             mins = 5
 
-                        if not msg_txt:
-                            set_fs("❌ متن پیام فوروارد خالی است!", RED_NEON)
+                        if not src_cid or src_mid is None:
+                            set_fs("❌ ابتدا یک پیام از چنل، گپ یا پی‌وی انتخاب کنید!", RED_NEON)
                             break
 
-                        set_fs("🔍 در حال دریافت لیست گپ‌های اکانت فورواردر...", "#F59E0B")
+                        set_fs("🔍 در حال آماده‌سازی چت مبدأ و لیست گپ‌ها...", "#F59E0B")
                         dialogs = await get_dialogs_list(fc, 150)
+                        src_peer = None
                         target_groups = []
                         for d in dialogs:
                             ent = getattr(d, "entity", None)
                             cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
-                            if cid is None: continue
+                            if cid is None:
+                                continue
                             cs = str(cid)
+                            p_obj = getattr(d, "input_entity", None) or ent or cid
+                            if cs == src_cid:
+                                src_peer = p_obj
                             iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
                             is_grp = not (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) and not (cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig))
-                            if is_grp:
-                                target_groups.append(getattr(d, "input_entity", None) or ent or cid)
+                            if is_grp and cs != src_cid:
+                                target_groups.append(p_obj)
+
+                        if src_peer is None:
+                            src_peer = int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid
 
                         if not target_groups:
-                            set_fs("⚠️ اکانت فورواردر در هیچ گپی عضو نیست.", "#F59E0B")
+                            set_fs("⚠️ اکانت فورواردر در هیچ گپ مقصدی عضو نیست.", "#F59E0B")
                             await asyncio.sleep(30)
                             continue
 
-                        saved_msg_obj = None
-                        sfn = getattr(fc, "send_message", None) or getattr(fc, "send_text", None)
                         ffn = getattr(fc, "forward_messages", None) or getattr(fc, "forward", None)
-                        if callable(sfn):
-                            try:
-                                r = sfn("me", msg_txt)
-                                saved_msg_obj = await asyncio.wait_for(r, timeout=8.0) if inspect.isawaitable(r) else r
-                            except Exception:
-                                pass
+                        if not callable(ffn):
+                            set_fs("❌ متد forward_messages در کتابخانه یافت نشد.", RED_NEON)
+                            break
+
+                        mid_cands = [src_mid]
+                        if str(src_mid).isdigit():
+                            mid_cands = [int(src_mid), [int(src_mid)], str(src_mid)]
 
                         sent_g = 0
                         for g_peer in target_groups:
-                            if not st["fwd_running"]: break
+                            if not st["fwd_running"]:
+                                break
                             ok_g = False
-                            if callable(ffn) and saved_msg_obj is not None:
+                            for mc in mid_cands:
                                 try:
-                                    mid = getattr(saved_msg_obj, "id", None) or saved_msg_obj
-                                    fr = ffn(g_peer, mid, "me")
-                                    if inspect.isawaitable(fr): await asyncio.wait_for(fr, timeout=7.0)
+                                    fr = ffn(g_peer, mc, src_peer)
+                                    if inspect.isawaitable(fr):
+                                        await asyncio.wait_for(fr, timeout=8.0)
                                     ok_g = True
+                                    break
                                 except Exception:
-                                    pass
-                            if not ok_g and callable(sfn):
-                                try:
-                                    sr = sfn(g_peer, msg_txt)
-                                    if inspect.isawaitable(sr): await asyncio.wait_for(sr, timeout=7.0)
-                                    ok_g = True
-                                except Exception:
-                                    pass
+                                    continue
                             if ok_g:
                                 sent_g += 1
-                            await asyncio.sleep(0.4)
+                            await asyncio.sleep(0.45)
 
                         st["fwd_cycle_count"] += 1
                         wait_secs = mins * 60
                         for rem in range(wait_secs, 0, -1):
-                            if not st["fwd_running"]: break
+                            if not st["fwd_running"]:
+                                break
                             mm_r, ss_r = divmod(rem, 60)
-                            set_fs(f"✅ دور {st['fwd_cycle_count']}: فوروارد در {sent_g}/{len(target_groups)} گپ | دور بعدی: {mm_r:02d}:{ss_r:02d}", "#10B981")
+                            set_fs(f"✅ دور {st['fwd_cycle_count']}: فوروارد شد در {sent_g}/{len(target_groups)} گپ | دور بعدی: {mm_r:02d}:{ss_r:02d}", "#10B981")
                             await asyncio.sleep(1.0)
 
                     if not st["fwd_running"]:
@@ -2051,7 +2532,9 @@ async def main(page: ft.Page):
                 if not is_locked:
                     set_fs("❌ ابتدا اکانت فوروارد باید توسط مدیریت ثبت و قفل شود.", RED_NEON)
                     return
-                fwd_meta["text"] = (fwd_msg_in.value or "").strip()
+                if not fwd_meta.get("src_chat_id") or fwd_meta.get("src_msg_id") is None:
+                    set_fs("❌ ابتدا یک چنل، گپ یا پی‌وی و سپس یک پیام را انتخاب کنید!", RED_NEON)
+                    return
                 fwd_meta["interval_min"] = (fwd_min_in.value or "5").strip()
                 save_json(FWD_META_FILE, fwd_meta)
                 st["fwd_running"] = True
@@ -2059,15 +2542,31 @@ async def main(page: ft.Page):
                 up_ctrl(fbtn)
                 asyncio.create_task(run_auto_fwd())
 
+            rel_fwd_b, _ = make_btn("🔄 دریافت چنل/گپ/پی‌وی", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
+            flt_all_b, _ = make_btn("همه", bind_async(_set_fwd_flt, "all"), bgcolor=BG_INPUT, height=32, expand=True)
+            flt_ch_b, _ = make_btn("📢 کانال", bind_async(_set_fwd_flt, "channel"), bgcolor=BG_INPUT, height=32, expand=True)
+            flt_gr_b, _ = make_btn("👥 گپ", bind_async(_set_fwd_flt, "group"), bgcolor=BG_INPUT, height=32, expand=True)
+            flt_pv_b, _ = make_btn("👤 پی‌وی", bind_async(_set_fwd_flt, "user"), bgcolor=BG_INPUT, height=32, expand=True)
+
+            draw_fwd_chats()
+            draw_fwd_msgs()
+
             fbtn, fl_lbl = make_btn("⛔ توقف فوروارد خودکار" if st["fwd_running"] else "🚀 شروع فوروارد خودکار", _tog_fwd, bgcolor=RED_DARK if st["fwd_running"] else RED_PRIMARY, height=46)
             return ft.Column(spacing=8, controls=[
                 setup_box,
                 ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Text("👑 فوروارد خودکار زمان‌دار (ویژه آلترا)", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("👑 فوروارد خودکار پیام (ویژه آلترا)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            rel_fwd_b,
+                        ]),
                         locked_badge,
-                        fwd_msg_in,
+                        ft.Row(spacing=4, controls=[flt_all_b, flt_ch_b, flt_gr_b, flt_pv_b]),
+                        fwd_chats_col,
+                        ft.Text("📩 پیام‌های اخیر چت انتخاب‌شده (روی پیام بزنید):", size=12, color=TEXT_MUTED),
+                        fwd_msgs_col,
+                        sel_fwd_lbl,
                         fwd_min_in,
                         fbtn,
                         f_stat,
