@@ -18,7 +18,9 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "3.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+ADMIN_LOCK_PIN = "Hadi2026"
+
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
@@ -28,10 +30,8 @@ STORAGE_DIR = os.getenv("FLET_APP_STORAGE_DATA") or tempfile.gettempdir()
 os.makedirs(STORAGE_DIR, exist_ok=True)
 DEV_FILE, LIC_FILE, SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_dev.txt"), os.path.join(STORAGE_DIR, "v3x_lic.json"), os.path.join(STORAGE_DIR, "v3x_splus")
 SAVED_MSGS_FILE, CLOCK_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_saved_msgs.json"), os.path.join(STORAGE_DIR, "v3x_clock_cfg.json")
-ADD_HISTORY_FILE, EXTRA_ACCS_FILE = os.path.join(STORAGE_DIR, "v3x_add_history.json"), os.path.join(STORAGE_DIR, "v3x_extra_accs.json")
-JOINED_LINKS_FILE = os.path.join(STORAGE_DIR, "v3x_joined_links.json")
-
-LINK_PATTERN = re.compile(r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|soroush\.me|t\.me)/(?:joingroup/|joinchat/|\+)?[A-Za-z0-9_\-]{4,}", re.I)
+FWD_SESSION_PATH, FWD_META_FILE = os.path.join(STORAGE_DIR, "v3x_fwd_locked"), os.path.join(STORAGE_DIR, "v3x_fwd_meta.json")
+CHAN_SCHED_FILE, GRP_BOT_FILE = os.path.join(STORAGE_DIR, "v3x_chan_sched.json"), os.path.join(STORAGE_DIR, "v3x_grp_bot.json")
 
 def bind_async(fn, *args):
     async def _h(e): await fn(e, *args)
@@ -117,27 +117,6 @@ def normalize_phone_formats(raw: str) -> list[str]:
     if len(d) >= 8:
         return [f"+{d}", d] if s.startswith("+") else [d, f"+{d}"]
     return []
-
-def extract_invite_links(text: str) -> list[str]:
-    if not text: return []
-    found, seen = [], set()
-    for m in LINK_PATTERN.finditer(text):
-        raw = m.group(0).strip().rstrip(".,;:!?)\"'»")
-        full = raw if raw.lower().startswith("http") else f"https://{raw}"
-        norm = full.lower()
-        if norm not in seen:
-            seen.add(norm)
-            found.append(full)
-    return found
-
-def extract_invite_hash(link: str) -> str:
-    s = (link or "").strip().rstrip("/")
-    for marker in ("joingroup/", "joinchat/", "/+"):
-        idx = s.lower().find(marker)
-        if idx != -1:
-            return s[idx + len(marker):].split("?")[0].strip()
-    tail = s.split("/")[-1].split("?")[0].strip()
-    return tail.lstrip("+")
 
 def detect_plan(d: dict, ck: str) -> str:
     for k in ("plan", "tier", "type", "edition", "package", "license_type", "role", "level"):
@@ -302,40 +281,11 @@ def is_self_obj(obj, my_ids: set[str]) -> bool:
     if not uids or any(x in ("0", "-1", "me", "self") for x in uids): return True
     return bool(uids & my_ids)
 
-def is_invalid_user_obj(obj) -> bool:
-    if obj is None or isinstance(obj, (int, str)): return False
-    if isinstance(obj, dict):
-        if obj.get("bot") or obj.get("is_bot") or obj.get("deleted"): return True
-        u = obj.get("user")
-        return bool(isinstance(u, dict) and (u.get("bot") or u.get("is_bot") or u.get("deleted")))
-    if getattr(obj, "bot", False) or getattr(obj, "is_bot", False) or getattr(obj, "deleted", False): return True
-    u = getattr(obj, "user", None)
-    return bool(u is not None and (getattr(u, "bot", False) or getattr(u, "is_bot", False) or getattr(u, "deleted", False)))
-
-def build_input_peer_user(u_obj):
-    """ساخت InputPeerUser معتبر از روی User دارای id و access_hash برای ارسال پی‌وی بدون خطا."""
-    if u_obj is None: return None
-    u = getattr(u_obj, "user", None) or u_obj
-    uid = getattr(u, "id", None) if not isinstance(u, dict) else u.get("id")
-    ah = getattr(u, "access_hash", None) if not isinstance(u, dict) else u.get("access_hash")
-    if isinstance(uid, int) and isinstance(ah, int):
-        for mp in ("splusthon.tl.types", "splusthon.types"):
-            try:
-                cls = getattr(importlib.import_module(mp), "InputPeerUser", None)
-                if cls:
-                    return cls(user_id=uid, access_hash=ah)
-            except Exception: pass
-    return None
-
 def is_perm_denied(err_str: str) -> bool:
     low = (err_str or "").lower()
     if any(k in low for k in ("user_admin", "creator", "participant_id_invalid")):
         return False
     return any(k in low for k in ("chat_admin_required", "admin_rank", "right_forbidden", "forbidden", "403", "not_admin", "دسترسی", "ادمین نیستید"))
-
-def is_group_cap_error(err_str: str) -> bool:
-    low = (err_str or "").lower()
-    return any(k in low for k in ("users_too_much", "chat_member_add_limit", "group_full", "chat_full", "سقف اعضای", "تکمیل ظرفیت"))
 
 def prebuild_kick_callers(c, peer_cands: list) -> list:
     callers = []
@@ -358,54 +308,6 @@ def prebuild_kick_callers(c, peer_cands: list) -> list:
         for mn, fn in dyn_fns:
             callers.append((f"{mn}_id_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, u_id)))
             callers.append((f"{mn}_obj_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, u_obj)))
-    return callers
-
-def prebuild_add_callers(c, peer_cands: list) -> list:
-    callers = []
-    itc = getattr(c, "invite_to_channel", None)
-    acu = getattr(c, "add_chat_user", None)
-    dyn_fns = []
-    for mn in dir(c):
-        if mn.startswith("_"): continue
-        low = mn.lower()
-        if any(w in low for w in ("kick", "ban", "remove", "delete", "get", "iter", "edit")):
-            continue
-        if any(w in low for w in ("add", "invite")) and any(w in low for w in ("user", "member", "participant", "channel", "chat")):
-            fn = getattr(c, mn, None)
-            if callable(fn): dyn_fns.append((mn, fn))
-
-    for idx_p, p in enumerate(peer_cands[:3]):
-        if callable(itc):
-            callers.append((f"itc_list_obj_{idx_p}", lambda u_obj, u_id, pr=p: itc(pr, [u_obj])))
-            callers.append((f"itc_obj_{idx_p}", lambda u_obj, u_id, pr=p: itc(pr, u_obj)))
-            callers.append((f"itc_list_id_{idx_p}", lambda u_obj, u_id, pr=p: itc(pr, [u_id])))
-            callers.append((f"itc_id_{idx_p}", lambda u_obj, u_id, pr=p: itc(pr, u_id)))
-        if callable(acu):
-            callers.append((f"acu_obj_fwd_{idx_p}", lambda u_obj, u_id, pr=p: acu(pr, u_obj, 10)))
-            callers.append((f"acu_id_fwd_{idx_p}", lambda u_obj, u_id, pr=p: acu(pr, u_id, 10)))
-            callers.append((f"acu_obj_{idx_p}", lambda u_obj, u_id, pr=p: acu(pr, u_obj)))
-            callers.append((f"acu_id_{idx_p}", lambda u_obj, u_id, pr=p: acu(pr, u_id)))
-        for mn, fn in dyn_fns:
-            callers.append((f"{mn}_lobj_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, [u_obj])))
-            callers.append((f"{mn}_obj_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, u_obj)))
-            callers.append((f"{mn}_id_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, u_id)))
-            callers.append((f"{mn}_lid_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, [u_id])))
-
-    if callable(c):
-        for idx_p, p in enumerate(peer_cands[:2]):
-            try:
-                inv_req = getattr(importlib.import_module("splusthon.tl.functions.channels"), "InviteToChannelRequest", None)
-                if inv_req:
-                    callers.append((f"tl_inv_obj_{idx_p}", lambda u_obj, u_id, pr=p, rq=inv_req: c(rq(pr, [u_obj]))))
-                    callers.append((f"tl_inv_id_{idx_p}", lambda u_obj, u_id, pr=p, rq=inv_req: c(rq(pr, [u_id]))))
-            except Exception: pass
-            try:
-                add_req = getattr(importlib.import_module("splusthon.tl.functions.messages"), "AddChatUserRequest", None)
-                if add_req and isinstance(p, int):
-                    callers.append((f"tl_add_obj_{idx_p}", lambda u_obj, u_id, pr=abs(p), rq=add_req: c(rq(pr, u_obj, 10))))
-                    callers.append((f"tl_add_id_{idx_p}", lambda u_obj, u_id, pr=abs(p), rq=add_req: c(rq(pr, u_id, 10))))
-            except Exception: pass
-
     return callers
 
 def make_btn(label: str, on_click, bgcolor: str = RED_PRIMARY, color: str = TEXT_WHITE, height: int = 40, kind: str = "filled", expand: bool = False):
@@ -438,7 +340,10 @@ async def main(page: ft.Page):
 
     did = get_device_id()
     clock_cfg = load_json(CLOCK_CFG_FILE, {"enabled": False, "base_first": "", "base_last": "", "style": "bold", "target_field": "first", "sep": "|", "bg_keep_alive": True})
+    fwd_meta = load_json(FWD_META_FILE, {"locked": False, "text": "", "interval_min": "5"})
+    grp_bot_cfg = load_json(GRP_BOT_FILE, {"bot_id": "", "active_groups": []})
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
+    now_t = datetime.datetime.now(TEHRAN_TZ)
 
     st = {
         "client": None, "plan": "pro", "my_ids": set(), "phone": "", "hash": None, "need_2fa": False, "bg_started": False,
@@ -452,14 +357,35 @@ async def main(page: ft.Page):
         "kick_target_id": "", "kick_target_title": "", "kick_has_perm": None, "kick_members_count": 0,
         "kick_cached_cid": "", "kick_cached_members": [], "kick_cached_peers": [],
         "kick_running": False, "kick_status": "یک گپ را از لیست زیر انتخاب کنید",
-        "selected_linkdonis": {}, "linkdoni_filter": "all", "add_auto_linkdoni": True,
-        "add_target_id": "", "add_target_title": "", "add_target_kind": "group", "add_filter": "all",
-        "add_search": "", "add_count": "100", "add_delay": "0", "add_dm_fallback": True, "add_custom_link": "",
-        "add_running": False, "add_status": "لینکدونی‌ها و گپ مقصد را انتخاب کنید",
-        "extra_accounts": load_json(EXTRA_ACCS_FILE, []),
-        "extra_login_client": None, "extra_login_phone": "", "extra_login_sess": "",
-        "extra_login_hash": None, "extra_login_otp_step": False, "extra_login_2fa": False,
+        "chan_target_id": "", "chan_target_title": "", "chan_clip_path": "", "chan_caption": "",
+        "chan_date": now_t.strftime("%Y-%m-%d"), "chan_hour": now_t.strftime("%H"), "chan_min": now_t.strftime("%M"),
+        "chan_tasks": load_json(CHAN_SCHED_FILE, []), "chan_status": "کانال و زمان انتشار را تنظیم کنید",
+        "on_clip_picked_cb": None,
+        "gbot_target_id": "", "gbot_target_title": "", "gbot_status": "گپ مورد نظر را انتخاب و تایید کنید",
+        "fwd_setup_client": None, "fwd_setup_phone": "", "fwd_setup_hash": None, "fwd_setup_otp": False, "fwd_setup_2fa": False,
+        "fwd_running": False, "fwd_cycle_count": 0, "fwd_status": "آماده شروع فوروارد خودکار",
     }
+
+    file_picker = None
+    def _on_file_picked(e):
+        try:
+            files = getattr(e, "files", None)
+            if files and len(files) > 0:
+                p = getattr(files[0], "path", None) or ""
+                if p:
+                    st["chan_clip_path"] = p
+                    cb_fp = st.get("on_clip_picked_cb")
+                    if callable(cb_fp): cb_fp(p)
+        except Exception:
+            pass
+
+    if hasattr(ft, "FilePicker"):
+        try:
+            file_picker = ft.FilePicker(on_result=_on_file_picked)
+            page.overlay.append(file_picker)
+        except Exception:
+            file_picker = None
+
     logs = ft.Column(spacing=2, height=75, scroll=ft.ScrollMode.AUTO)
     conn_badge = ft.Text("🟢 متصل", size=12, color="#10B981", weight=ft.FontWeight.W_600)
 
@@ -473,7 +399,7 @@ async def main(page: ft.Page):
         except Exception: pass
 
     def log(txt: str, col: str = TEXT_MUTED):
-        if st["turbo_running"] or st["multi_running"] or st["add_running"]: return
+        if st["turbo_running"] or st["multi_running"]: return
         logs.controls.insert(0, ft.Text(f"[{time.strftime('%H:%M:%S')}] {txt}", size=11, color=col))
         del logs.controls[10:]
         up_ctrl(logs) if getattr(logs, "page", None) else safe_up()
@@ -519,7 +445,7 @@ async def main(page: ft.Page):
                 return False
 
     async def verify_alive(c):
-        if st["turbo_running"] or st["multi_running"] or st["kick_running"] or st["add_running"]: return
+        if st["turbo_running"] or st["multi_running"] or st["kick_running"]: return
         if not c.is_connected(): await ensure_online(c, False); return
         if time.monotonic() - st["last_net_ok"] > 45.0:
             try: await asyncio.wait_for(c.get_me(), timeout=5.0); st["last_net_ok"] = time.monotonic()
@@ -635,136 +561,6 @@ async def main(page: ft.Page):
                     except Exception: pass
         return ""
 
-    async def join_group_by_link(c, link: str) -> tuple[str, object]:
-        inv_hash = extract_invite_hash(link)
-        if not inv_hash:
-            return "ERR", None
-
-        callers = []
-        for mn in ("join_chat", "import_chat_invite", "join_channel"):
-            fn = getattr(c, mn, None)
-            if callable(fn):
-                callers.append(lambda f=fn: f(link))
-                callers.append(lambda f=fn: f(inv_hash))
-
-        for mn in dir(c):
-            if mn.startswith("_"): continue
-            low = mn.lower()
-            if any(w in low for w in ("join", "import")) and any(w in low for w in ("chat", "channel", "group", "invite")):
-                fn = getattr(c, mn, None)
-                if callable(fn):
-                    callers.append(lambda f=fn: f(link))
-                    callers.append(lambda f=fn: f(inv_hash))
-
-        if callable(c):
-            try:
-                imp_req = getattr(importlib.import_module("splusthon.tl.functions.messages"), "ImportChatInviteRequest", None)
-                if imp_req:
-                    callers.append(lambda rq=imp_req: c(rq(inv_hash)))
-            except Exception: pass
-            try:
-                jc_req = getattr(importlib.import_module("splusthon.tl.functions.channels"), "JoinChannelRequest", None)
-                if jc_req:
-                    callers.append(lambda rq=jc_req: c(rq(link)))
-                    callers.append(lambda rq=jc_req: c(rq(inv_hash)))
-            except Exception: pass
-
-        for caller in callers:
-            try:
-                res = caller()
-                if inspect.isawaitable(res):
-                    res = await asyncio.wait_for(res, timeout=7.0)
-                st["last_net_ok"] = time.monotonic()
-                chat_obj = None
-                if res is not None:
-                    chats = getattr(res, "chats", None)
-                    if isinstance(chats, list) and chats:
-                        chat_obj = chats[0]
-                    elif getattr(res, "id", None) is not None or getattr(res, "guid", None) is not None:
-                        chat_obj = res
-                if chat_obj is None:
-                    chat_obj = await resolve_peer(c, link) or await resolve_peer(c, inv_hash)
-                return "JOINED", chat_obj
-            except TypeError:
-                continue
-            except Exception as ex:
-                es = str(ex)
-                low = es.lower()
-                if any(k in low for k in ("already", "participant", "عضو هستید")):
-                    ent = await resolve_peer(c, link) or await resolve_peer(c, inv_hash)
-                    return "ALREADY", ent
-                m = re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", low)
-                if m:
-                    return f"FLOOD:{m.group(1)}", None
-                if any(k in low for k in ("expired", "invalid", "banned", "منقضی", "نامعتبر")):
-                    return "INVALID", None
-        return "ERR", None
-
-    async def mute_and_archive_chat(c, peer_obj):
-        if peer_obj is None:
-            return
-        inp = peer_obj
-        for mn in ("get_input_entity", "get_entity"):
-            fn = getattr(c, mn, None)
-            if callable(fn):
-                try:
-                    res = await asyncio.wait_for(fn(peer_obj), timeout=3.5)
-                    if res is not None:
-                        inp = res
-                        break
-                except Exception: pass
-
-        muted_ok = False
-        for mn in ("mute_chat", "mute", "update_notify_settings", "edit_notify_settings"):
-            fn = getattr(c, mn, None)
-            if callable(fn):
-                for args in ((inp,), (inp, True), (inp, 2147483647)):
-                    try:
-                        r = fn(*args)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
-                        muted_ok = True
-                        break
-                    except Exception: continue
-            if muted_ok: break
-
-        if not muted_ok and callable(c):
-            try:
-                acc_mod = importlib.import_module("splusthon.tl.functions.account")
-                typ_mod = importlib.import_module("splusthon.tl.types")
-                upd_req = getattr(acc_mod, "UpdateNotifySettingsRequest", None)
-                inp_peer = getattr(typ_mod, "InputNotifyPeer", None)
-                inp_sett = getattr(typ_mod, "InputPeerNotifySettings", None)
-                if upd_req and inp_peer and inp_sett:
-                    r = c(upd_req(peer=inp_peer(peer=inp), settings=inp_sett(mute_until=2147483647, silent=True)))
-                    if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
-            except Exception: pass
-
-        arch_ok = False
-        for mn in ("archive_chat", "archive", "edit_folder", "move_to_folder"):
-            fn = getattr(c, mn, None)
-            if callable(fn):
-                for args in ((inp,), (inp, 1), (inp, True)):
-                    try:
-                        r = fn(*args)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
-                        arch_ok = True
-                        break
-                    except Exception: continue
-            if arch_ok: break
-
-        if not arch_ok and callable(c):
-            for mod_name in ("splusthon.tl.functions.folders", "splusthon.tl.functions.messages"):
-                try:
-                    f_mod = importlib.import_module(mod_name)
-                    typ_mod = importlib.import_module("splusthon.tl.types")
-                    epf_req = getattr(f_mod, "EditPeerFoldersRequest", None)
-                    ifp_cls = getattr(typ_mod, "InputFolderPeer", None)
-                    if epf_req and ifp_cls:
-                        r = c(epf_req(folder_peers=[ifp_cls(peer=inp, folder_id=1)]))
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=3.5)
-                        break
-                except Exception: pass
-
     async def get_group_members(c, raw_cid: str, my_ids: set[str], msg_fallback_lim: int = 80, fetch_all: bool = False) -> tuple[list, list]:
         if not my_ids:
             raise RuntimeError("شناسه اکانت شما دریافت نشد؛ برای جلوگیری از لفت خوردن عملیات متوقف شد.")
@@ -878,70 +674,6 @@ async def main(page: ft.Page):
 
         return members, cands
 
-    async def extract_real_users_fast(c, src_cid: str, my_ids: set[str], seen_uids: set[str], limit_n: int = 120) -> list:
-        """استخراج سریع آبجکت‌های واقعی کاربران (فقط دارای User/access_hash معتبر، بدون InputUserFromMessage)."""
-        batch = []
-        # ۱) دریافت مستقیم اعضای گپ (سریع‌ترین و تمیزترین منبع برای سروش‌پلاس)
-        try:
-            src_members, _ = await get_group_members(c, src_cid, my_ids, msg_fallback_lim=60, fetch_all=False)
-            for sm in src_members:
-                if is_self_obj(sm, my_ids) or is_invalid_user_obj(sm):
-                    continue
-                u_ids = extract_all_uids(sm)
-                if not u_ids or (u_ids & seen_uids): continue
-                seen_uids.update(u_ids)
-                batch.append(sm)
-                if len(batch) >= limit_n:
-                    return batch
-        except Exception:
-            pass
-
-        # ۲) تکمیل از پیام‌های اخیر گپ با استخراج آبجکت واقعی فرستنده
-        if len(batch) < limit_n:
-            try:
-                cands = await get_peer_candidates(c, src_cid)
-                p_cand = cands[0] if cands else src_cid
-                msgs = await get_msgs_list(c, p_cand, 80)
-                for m in msgs:
-                    if getattr(m, "post", False) or getattr(m, "out", False): continue
-                    snd = getattr(m, "sender", None)
-                    uid_str = extract_uid(snd) or extract_uid(getattr(m, "sender_id", None)) or extract_uid(getattr(m, "from_id", None))
-                    if not uid_str or uid_str in seen_uids: continue
-                    if snd is not None and (is_self_obj(snd, my_ids) or is_invalid_user_obj(snd)):
-                        continue
-                    seen_uids.add(uid_str)
-                    batch.append(snd if snd is not None else (int(uid_str) if uid_str.isdigit() else uid_str))
-                    if len(batch) >= limit_n:
-                        break
-            except Exception:
-                pass
-
-        return batch
-
-    async def send_dm_invite(c, u_obj, uid_str: str, dm_text: str) -> bool:
-        """ارسال پیام دعوت به پی‌وی کاربر با پشتیبانی از User، InputPeerUser و شناسه عددی."""
-        sfn = getattr(c, "send_message", None) or getattr(c, "send_text", None)
-        if not callable(sfn) or not dm_text:
-            return False
-        targets = []
-        ip_user = build_input_peer_user(u_obj)
-        if ip_user is not None:
-            targets.append(ip_user)
-        if u_obj is not None and not isinstance(u_obj, (int, str)):
-            targets.append(u_obj)
-        if uid_str:
-            targets.append(int(uid_str) if uid_str.isdigit() else uid_str)
-
-        for tgt in targets:
-            try:
-                r = sfn(tgt, dm_text)
-                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=5.0)
-                st["last_net_ok"] = time.monotonic()
-                return True
-            except Exception:
-                continue
-        return False
-
     async def _call_send(fn, peer, txt: str, rep=None):
         if rep is not None:
             for kw in ("reply_to", "reply_to_msg_id", "reply_to_message_id"):
@@ -980,6 +712,56 @@ async def main(page: ft.Page):
                     await asyncio.sleep(0.08)
         return False
 
+    async def send_channel_post(c, raw_cid: str, clip_path: str, caption: str) -> tuple[bool, str]:
+        try:
+            await ensure_online(c, False)
+            peer = await resolve_peer(c, raw_cid)
+            cap = (caption or "").strip()
+            cp = (clip_path or "").strip()
+            if cp and os.path.exists(cp):
+                sfile = getattr(c, "send_file", None) or getattr(c, "send_media", None) or getattr(c, "send_video", None)
+                if callable(sfile):
+                    try:
+                        r = sfile(peer, cp, caption=cap)
+                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=45.0)
+                        return True, "کلیپ و متن در کانال منتشر شد ✅"
+                    except TypeError:
+                        r = sfile(peer, cp)
+                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=45.0)
+                        if cap:
+                            await send_pipeline_msg(c, peer, raw_cid, cap)
+                        return True, "کلیپ و متن در کانال منتشر شد ✅"
+            if cap:
+                ok = await send_pipeline_msg(c, peer, raw_cid, cap)
+                return (True, "پست متنی در کانال منتشر شد ✅") if ok else (False, "خطا در ارسال پیام به کانال")
+            return False, "کلیپ یا متنی برای انتشار وارد نشده است."
+        except Exception as ex:
+            return False, f"خطا: {ex}"
+
+    async def process_channel_schedules(c):
+        if not st["chan_tasks"]:
+            return
+        now_dt = datetime.datetime.now(TEHRAN_TZ)
+        changed = False
+        for task in st["chan_tasks"]:
+            if task.get("status") != "pending":
+                continue
+            try:
+                due_ts = float(task.get("due_ts", 0))
+                if due_ts > 0 and now_dt.timestamp() >= due_ts:
+                    task["status"] = "running"
+                    ok, info_msg = await send_channel_post(c, task["channel_id"], task.get("clip_path", ""), task.get("caption", ""))
+                    task["status"] = "done" if ok else "failed"
+                    task["result"] = info_msg
+                    changed = True
+                    log(f"📢 بات کانال ({task.get('channel_title', '')}): {info_msg}", "#10B981" if ok else RED_NEON)
+            except Exception as ex:
+                task["status"] = "failed"
+                task["result"] = str(ex)
+                changed = True
+        if changed:
+            save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+
     async def sync_clock(c, force: bool = False):
         if not clock_cfg.get("enabled"): return
         now_m = datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M")
@@ -998,7 +780,7 @@ async def main(page: ft.Page):
                     st["last_clock_min"], st["last_clock_sync_str"], st["last_net_ok"] = now_m, datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M:%S"), time.monotonic()
                     log(f"⏰ ساعت آپدیت شد: {nf} {nl}".strip(), RED_LIGHT); return
                 except Exception as ex:
-                    if att == 1 and not (st["turbo_running"] or st["multi_running"] or st["kick_running"] or st["add_running"]): await ensure_online(c, True)
+                    if att == 1 and not (st["turbo_running"] or st["multi_running"] or st["kick_running"]): await ensure_online(c, True)
                     else: log(f"خطای ساعت: {ex}", RED_NEON)
 
     async def start_bg(c):
@@ -1008,14 +790,16 @@ async def main(page: ft.Page):
             try: await asyncio.wait_for(r.read(256), timeout=1.0); w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"); await w.drain(); w.close()
             except Exception: pass
             if clock_cfg.get("enabled"): asyncio.create_task(sync_clock(c, False))
+            asyncio.create_task(process_channel_schedules(c))
         try: await asyncio.start_server(_tick, "127.0.0.1", 48392)
         except Exception: pass
         async def _loop():
             while st["client"] is not None:
                 try:
                     if clock_cfg.get("enabled"): await sync_clock(c, False)
+                    await process_channel_schedules(c)
                 except Exception: pass
-                await asyncio.sleep(max(1.5, 60.2 - datetime.datetime.now(TEHRAN_TZ).second) if clock_cfg.get("enabled") else 5.0)
+                await asyncio.sleep(5.0)
         asyncio.create_task(_loop())
 
     def show_update(msg: str, url: str):
@@ -1062,7 +846,7 @@ async def main(page: ft.Page):
             save_json(LIC_FILE, {"key": ck, "plan": plan}); await after_lic()
         btn, _ = make_btn("بررسی لایسنس و ورود", _vf, height=46)
         cb, _ = make_btn("📋 کپی شناسه دستگاه", _cp, color=RED_LIGHT, kind="outlined")
-        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(f"نسخه {APP_VERSION} | تشخیص خودکار پرو و آلترا", size=12, color=TEXT_MUTED), db, cb, kb, btn, inf])), footer_box()); safe_up()
+        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(f"نسخه {APP_VERSION} | پرو و آلترا هوشمند", size=12, color=TEXT_MUTED), db, cb, kb, btn, inf])), footer_box()); safe_up()
 
     def show_phone(msg: str = ""):
         page.controls.clear()
@@ -1114,7 +898,7 @@ async def main(page: ft.Page):
     def show_dashboard():
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
-        if not is_ultra and st["active_tab"] in ("kick", "add_mem"):
+        if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
             st["active_tab"] = "chats"
         plan_title = "👑 V3X Ultra" if is_ultra else "⚡ V3X Pro"
         log(f"سلف‌بات {'آلترا' if is_ultra else 'پرو'} با موفقیت متصل شد ✅", "#10B981")
@@ -1401,6 +1185,417 @@ async def main(page: ft.Page):
             return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("🚀 ارسال توربو فوق‌سریع", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mi, ft.Row(spacing=5, controls=[ci, tri, di]), al_c, rh_c, tbtn, stat]))
 
         # ==========================================
+        # تب ۴: بات کانال (زمان‌بندی پست کلیپ و متن)
+        # ==========================================
+        def build_chan_bot():
+            ch_col = ft.Column(spacing=5, height=130, scroll=ft.ScrollMode.AUTO)
+            sel_ch_lbl = ft.Text(
+                f"📢 کانال انتخاب‌شده: {st['chan_target_title']} ({st['chan_target_id']})" if st["chan_target_id"] else "⚠️ ابتدا یک کانال از لیست زیر انتخاب کنید",
+                size=12, color="#10B981" if st["chan_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
+            )
+            clip_lbl = ft.Text(
+                f"🎬 فایل انتخاب‌شده: {os.path.basename(st['chan_clip_path'])}" if st["chan_clip_path"] else "🎬 کلیپی انتخاب نشده (می‌توانید فقط متن یا کلیپ+متن بگذارید)",
+                size=11, color="#10B981" if st["chan_clip_path"] else TEXT_MUTED,
+            )
+            st["on_clip_picked_cb"] = lambda p: (
+                setattr(clip_lbl, "value", f"🎬 فایل انتخاب‌شده: {os.path.basename(p)}"),
+                setattr(clip_lbl, "color", "#10B981"),
+                safe_up(),
+            )
+            cap_in = ft.TextField(
+                label="متن پست یا کپشن زیر کلیپ",
+                value=st["chan_caption"],
+                multiline=True,
+                min_lines=2,
+                max_lines=4,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: st.update({"chan_caption": e.control.value or ""}),
+            )
+            date_in = ft.TextField(
+                label="تاریخ انتشار (YYYY-MM-DD)",
+                value=st["chan_date"],
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                expand=True,
+                on_change=lambda e: st.update({"chan_date": (e.control.value or "").strip()}),
+            )
+            hour_in = ft.TextField(
+                label="ساعت (0-23)",
+                value=st["chan_hour"],
+                keyboard_type=ft.KeyboardType.NUMBER,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+                expand=True,
+                on_change=lambda e: st.update({"chan_hour": (e.control.value or "").strip()}),
+            )
+            min_in = ft.TextField(
+                label="دقیقه (0-59)",
+                value=st["chan_min"],
+                keyboard_type=ft.KeyboardType.NUMBER,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+                expand=True,
+                on_change=lambda e: st.update({"chan_min": (e.control.value or "").strip()}),
+            )
+            c_stat = ft.Text(st["chan_status"], size=12, color="#10B981")
+            q_col = ft.Column(spacing=5)
+
+            def draw_channels():
+                ch_col.controls.clear()
+                chans = [x for x in st["dialogs"] if x["kind"] == "channel"]
+                if not chans:
+                    msg = "⏳ در حال دریافت لیست کانال‌ها..." if st["dialogs_loading"] else "کانالی یافت نشد. دکمه بروزرسانی را بزنید."
+                    ch_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
+                    return
+                for it in chans[:30]:
+                    cid, title = it["id"], it["title"]
+                    sel = st["chan_target_id"] == cid
+                    ch_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_chan, cid, title),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"📢 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
+                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب کانال", size=11, color="#10B981" if sel else "#64748B"),
+                        ]),
+                    ))
+
+            async def _pick_chan(e, cid: str, title: str):
+                st.update({"chan_target_id": cid, "chan_target_title": title})
+                sel_ch_lbl.value, sel_ch_lbl.color = f"📢 کانال انتخاب‌شده: {title} ({cid})", "#10B981"
+                draw_channels()
+                safe_up()
+
+            def draw_queue():
+                q_col.controls.clear()
+                if not st["chan_tasks"]:
+                    q_col.controls.append(ft.Text("صف زمان‌بندی خالی است.", size=12, color=TEXT_MUTED))
+                    return
+                for idx, tk_item in enumerate(st["chan_tasks"]):
+                    stt = tk_item.get("status", "pending")
+                    badge = "✅ منتشر شد" if stt == "done" else ("❌ خطا" if stt == "failed" else "⏳ در صف")
+                    b_col = "#10B981" if stt == "done" else (RED_NEON if stt == "failed" else "#F59E0B")
+                    has_clip = "🎬 کلیپ + " if tk_item.get("clip_path") else "📝 "
+                    del_b, _ = make_btn("حذف", bind_async(_del_task, idx), color=RED_NEON, kind="text")
+                    q_col.controls.append(ft.Container(
+                        padding=ft.Padding.all(8),
+                        border_radius=ft.BorderRadius.all(8),
+                        bgcolor=BG_INPUT,
+                        border=ft.Border.all(1, BORDER_CRIMSON),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Column(spacing=2, expand=True, controls=[
+                                ft.Text(f"{badge} | 📢 {tk_item.get('channel_title', '')} | 🕒 {tk_item.get('when_str', '')}", size=11, color=b_col, weight=ft.FontWeight.BOLD),
+                                ft.Text(f"{has_clip}{(tk_item.get('caption') or 'بدون متن')[:45]}", size=12, color=TEXT_WHITE, max_lines=1),
+                            ]),
+                            del_b,
+                        ]),
+                    ))
+
+            async def _del_task(e, idx: int):
+                if 0 <= idx < len(st["chan_tasks"]):
+                    st["chan_tasks"].pop(idx)
+                    save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+                    draw_queue()
+                    safe_up()
+
+            async def _pick_file(e):
+                if file_picker is not None:
+                    try:
+                        r = file_picker.pick_files(allow_multiple=False)
+                        if inspect.isawaitable(r): await r
+                    except Exception as ex:
+                        c_stat.value, c_stat.color = f"خطا در باز کردن فایل‌ها: {ex}", RED_NEON; safe_up()
+                else:
+                    c_stat.value, c_stat.color = "انتخابگر فایل در این نسخه پشتیبانی نشد.", "#F59E0B"; safe_up()
+
+            async def _clr_clip(e):
+                st["chan_clip_path"] = ""
+                clip_lbl.value, clip_lbl.color = "🎬 کلیپی انتخاب نشده است", TEXT_MUTED
+                safe_up()
+
+            async def _quick_time(e, add_mins: int):
+                dt = datetime.datetime.now(TEHRAN_TZ) + datetime.timedelta(minutes=add_mins)
+                st["chan_date"] = dt.strftime("%Y-%m-%d")
+                st["chan_hour"] = dt.strftime("%H")
+                st["chan_min"] = dt.strftime("%M")
+                date_in.value, hour_in.value, min_in.value = st["chan_date"], st["chan_hour"], st["chan_min"]
+                safe_up()
+
+            async def _add_schedule(e):
+                cid = st["chan_target_id"]
+                if not cid:
+                    c_stat.value, c_stat.color = "❌ ابتدا یک کانال انتخاب کنید!", RED_NEON; safe_up(); return
+                cap = (cap_in.value or "").strip()
+                cp = (st["chan_clip_path"] or "").strip()
+                if not cap and not cp:
+                    c_stat.value, c_stat.color = "❌ حداقل یک کلیپ یا متن وارد کنید!", RED_NEON; safe_up(); return
+                try:
+                    d_parts = [int(x) for x in (date_in.value or "").strip().split("-")]
+                    hh = max(0, min(23, int(hour_in.value or 0)))
+                    mm = max(0, min(59, int(min_in.value or 0)))
+                    target_dt = datetime.datetime(d_parts[0], d_parts[1], d_parts[2], hh, mm, tzinfo=TEHRAN_TZ)
+                except Exception:
+                    c_stat.value, c_stat.color = "❌ فرمت تاریخ یا ساعت نامعتبر است (مثال: 2026-12-01).", RED_NEON; safe_up(); return
+
+                when_str = target_dt.strftime("%Y-%m-%d %H:%M")
+                st["chan_tasks"].append({
+                    "channel_id": cid,
+                    "channel_title": st["chan_target_title"] or cid,
+                    "clip_path": cp,
+                    "caption": cap,
+                    "when_str": when_str,
+                    "due_ts": target_dt.timestamp(),
+                    "status": "pending",
+                })
+                save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+                st["chan_clip_path"] = ""
+                st["chan_caption"] = ""
+                cap_in.value = ""
+                clip_lbl.value, clip_lbl.color = "🎬 کلیپی انتخاب نشده است", TEXT_MUTED
+                c_stat.value, c_stat.color = f"✅ فعالیت برای زمان {when_str} در صف بات کانال ثبت شد!", "#10B981"
+                draw_queue()
+                safe_up()
+
+            async def _rel_chans(e):
+                c_stat.value, c_stat.color = "⏳ در حال بروزرسانی کانال‌ها...", "#F59E0B"; safe_up()
+                await fetch_dialogs(120)
+                draw_channels()
+                c_stat.value, c_stat.color = "✅ لیست کانال‌ها بروزرسانی شد.", "#10B981"; safe_up()
+
+            st["on_dlg_cb"] = lambda: (draw_channels(), safe_up())
+            rch_b, _ = make_btn("🔄 بروزرسانی کانال‌ها", _rel_chans, height=36, expand=True)
+            pf_b, _ = make_btn("🎬 انتخاب کلیپ / ویدیو", _pick_file, bgcolor=RED_DARK, height=38, expand=True)
+            cf_b, _ = make_btn("✖️ حذف کلیپ", _clr_clip, color=RED_NEON, kind="text")
+            qt1, _ = make_btn("+۱۰ دقیقه", bind_async(_quick_time, 10), bgcolor=BG_INPUT, height=32, expand=True)
+            qt2, _ = make_btn("+۱ ساعت", bind_async(_quick_time, 60), bgcolor=BG_INPUT, height=32, expand=True)
+            qt3, _ = make_btn("فردا همین ساعت", bind_async(_quick_time, 1440), bgcolor=BG_INPUT, height=32, expand=True)
+            add_q_b, _ = make_btn("➕ ثبت در صف زمان‌بندی بات کانال", _add_schedule, height=44)
+            draw_channels()
+            draw_queue()
+
+            return ft.Column(spacing=8, controls=[
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("📢 بات مدیریت و زمان‌بندی کانال", size=15, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                            rch_b,
+                        ]),
+                        sel_ch_lbl,
+                        ch_col,
+                        ft.Row(spacing=6, controls=[pf_b, cf_b]),
+                        clip_lbl,
+                        cap_in,
+                        ft.Row(spacing=5, controls=[date_in, hour_in, min_in]),
+                        ft.Row(spacing=5, controls=[qt1, qt2, qt3]),
+                        add_q_b,
+                        c_stat,
+                    ]),
+                ),
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
+                    content=ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Text("📋 صف فعالیت‌های زمان‌بندی‌شده کانال", size=13, weight=ft.FontWeight.BOLD, color=RED_LIGHT),
+                        q_col,
+                    ]),
+                ),
+            ])
+
+        # ==========================================
+        # تب ۵: بات مدیریت گپ (عضویت با تایید + خروج خودکار پس از پایان لایسنس)
+        # ==========================================
+        def build_group_bot():
+            gb_col = ft.Column(spacing=5, height=145, scroll=ft.ScrollMode.AUTO)
+            bot_id_in = ft.TextField(
+                label="آیدی یا شناسه اکانت بات مدیریت گپ",
+                value=grp_bot_cfg.get("bot_id", ""),
+                hint_text="@MyGroupBot یا شناسه عددی بات",
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: (grp_bot_cfg.update({"bot_id": (e.control.value or "").strip()}), save_json(GRP_BOT_FILE, grp_bot_cfg)),
+            )
+            sel_gb_lbl = ft.Text(
+                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
+                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
+            )
+            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
+            act_col = ft.Column(spacing=5)
+
+            def draw_gb_groups():
+                gb_col.controls.clear()
+                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
+                if not groups:
+                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
+                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
+                    return
+                for it in groups[:35]:
+                    cid, title = it["id"], it["title"]
+                    sel = st["gbot_target_id"] == cid
+                    gb_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_gb_grp, cid, title),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
+                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
+                        ]),
+                    ))
+
+            async def _pick_gb_grp(e, cid: str, title: str):
+                st.update({"gbot_target_id": cid, "gbot_target_title": title})
+                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
+                draw_gb_groups()
+                safe_up()
+
+            def draw_active_gb():
+                act_col.controls.clear()
+                ag = grp_bot_cfg.get("active_groups", [])
+                if not ag:
+                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
+                    return
+                for idx, item in enumerate(ag):
+                    rem_b, _ = make_btn("لغو", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
+                    act_col.controls.append(ft.Container(
+                        padding=ft.Padding.all(8),
+                        border_radius=ft.BorderRadius.all(8),
+                        bgcolor=BG_INPUT,
+                        border=ft.Border.all(1, "#10B981"),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Column(spacing=1, expand=True, controls=[
+                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
+                            ]),
+                            rem_b,
+                        ]),
+                    ))
+
+            async def _remove_gb_grp(e, idx: int):
+                ag = grp_bot_cfg.get("active_groups", [])
+                if 0 <= idx < len(ag):
+                    removed = ag.pop(idx)
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+                    safe_up()
+                    try:
+                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                        async with httpx.AsyncClient(timeout=10.0) as http:
+                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": removed.get("id")})
+                    except Exception:
+                        pass
+
+            async def _activate_group_bot(e):
+                cid = st["gbot_target_id"]
+                title = st["gbot_target_title"] or cid
+                if not cid:
+                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ انتخاب کنید!", RED_NEON; safe_up(); return
+
+                confirm_gb_btn.disabled = True
+                gb_stat.value, gb_stat.color = "⏳ در حال ارسال دستور عضویت بات مدیریت گپ...", "#F59E0B"
+                safe_up()
+                try:
+                    await ensure_online(c, False)
+                    peers = await get_peer_candidates(c, cid)
+                    inv_link = await get_export_invite_link(c, peers)
+
+                    bot_uid = (bot_id_in.value or "").strip()
+                    if bot_uid:
+                        try:
+                            b_ent = await resolve_peer(c, bot_uid)
+                            itc = getattr(c, "invite_to_channel", None)
+                            acu = getattr(c, "add_chat_user", None)
+                            if callable(itc):
+                                r = itc(peers[0], [b_ent])
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
+                            elif callable(acu):
+                                r = acu(peers[0], b_ent, 10)
+                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
+                        except Exception:
+                            pass
+
+                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                    exp_str = "مطابق اعتبار لایسنس"
+                    async with httpx.AsyncClient(timeout=12.0) as http:
+                        resp = await http.post(
+                            f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
+                            json={
+                                "key": lic_k,
+                                "hwid": did,
+                                "group_id": cid,
+                                "group_title": title,
+                                "invite_link": inv_link,
+                                "bot_id": bot_uid,
+                            },
+                        )
+                        data = resp.json()
+                        if not data.get("ok"):
+                            gb_stat.value, gb_stat.color = f"❌ {data.get('error', 'خطا در ثبت گپ')}", RED_NEON
+                            confirm_gb_btn.disabled = False
+                            safe_up()
+                            return
+                        if data.get("expires_at"):
+                            exp_str = str(data["expires_at"])[:16].replace("T", " ")
+
+                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
+                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
+                    grp_bot_cfg["active_groups"] = ag
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+                    gb_stat.value, gb_stat.color = f"✅ تایید شد! بات مدیریت گپ در «{title}» عضو می‌شود و پس از پایان لایسنس لفت می‌دهد.", "#10B981"
+                    log(f"🛡️ بات مدیریت گپ برای «{title}» فعال شد ✅", "#10B981")
+                except Exception as ex:
+                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
+                finally:
+                    confirm_gb_btn.disabled = False
+                    safe_up()
+
+            async def _rel_gb(e):
+                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"; safe_up()
+                await fetch_dialogs(120)
+                draw_gb_groups()
+                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها بروزرسانی شد.", "#10B981"; safe_up()
+
+            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
+            rgb_b, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, height=36, expand=True)
+            confirm_gb_btn, _ = make_btn("✅ تایید و عضویت بات در گپ", _activate_group_bot, height=44)
+            draw_gb_groups()
+            draw_active_gb()
+
+            return ft.Column(spacing=8, controls=[
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار)", size=15, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                            rgb_b,
+                        ]),
+                        bot_id_in,
+                        sel_gb_lbl,
+                        gb_col,
+                        confirm_gb_btn,
+                        gb_stat,
+                    ]),
+                ),
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
+                    content=ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
+                        act_col,
+                    ]),
+                ),
+            ])
+
+        # ==========================================
         # تب اختصاصی آلترا ۱: ریم کامل ممبرهای گپ
         # ==========================================
         def build_kick_all():
@@ -1624,792 +1819,258 @@ async def main(page: ft.Page):
             )
 
         # ==========================================
-        # تب اختصاصی آلترا ۲: اد ممبر جریانی ۰ ثانیه‌ای + ارسال پی‌وی + لینکدونی
+        # تب اختصاصی آلترا ۲: فوروارد خودکار قفل‌شده (بدون دسترسی مشتری به اکانت)
         # ==========================================
-        def build_add_members():
-            search_in = ft.TextField(
-                label="🔍 جستجوی سریع در لینکدونی‌ها و گپ‌ها",
-                value=st["add_search"],
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: (st.update({"add_search": (e.control.value or "").strip().lower()}), draw_linkdonis(), draw_dests(), safe_up()),
+        def build_auto_forward():
+            is_locked = bool(fwd_meta.get("locked")) and any(
+                f.startswith(os.path.basename(FWD_SESSION_PATH)) for f in os.listdir(STORAGE_DIR)
             )
 
-            ld_col = ft.Column(spacing=5, height=120, scroll=ft.ScrollMode.AUTO)
-            ld_sel_lbl = ft.Text(
-                f"📢 لینکدونی‌های انتخاب‌شده: {len(st['selected_linkdonis'])} مورد",
-                size=12, color="#10B981" if st["selected_linkdonis"] else "#F59E0B", weight=ft.FontWeight.W_600,
-            )
-            ld_auto_card, ld_auto_ref = make_toggle(
-                "🤖 عضویت خودکار + میوت + بایگانی گپ‌های لینکدونی",
-                "استخراج لینک‌ها، عضویت سریع، بی‌صدا کردن و انتقال به بایگانی",
-                st["add_auto_linkdoni"],
-                lambda v: (st.update({"add_auto_linkdoni": v}), safe_up()),
-            )
+            admin_pin_in = ft.TextField(label="رمز مدیریت (فقط برای ثبت اولیه)", password=True, can_reveal_password=True, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
+            fwd_phone_in = ft.TextField(label="شماره اکانت اختصاصی فوروارد (فقط یک شماره)", value=st["fwd_setup_phone"], hint_text="0912... یا +1...", keyboard_type=ft.KeyboardType.PHONE, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
+            fwd_code_in = ft.TextField(label="کد تایید", hint_text="12345", visible=st["fwd_setup_otp"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
+            fwd_pw_in = ft.TextField(label="رمز دومرحله‌ای", password=True, can_reveal_password=True, visible=st["fwd_setup_2fa"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
+            fwd_setup_stat = ft.Text("پس از ثبت، شماره و اطلاعات اکانت کاملاً مخفی و قفل می‌شود.", size=11, color=TEXT_MUTED)
 
-            def draw_linkdonis():
-                ld_col.controls.clear()
-                q = st["add_search"]
-                flt = st["linkdoni_filter"]
-                lst = [
-                    x for x in st["dialogs"]
-                    if (x["kind"] == flt if flt in ("channel", "group") else x["kind"] in ("channel", "group"))
-                    and (not q or q in x["title"].lower() or q in x["id"].lower())
-                ]
-                if not lst:
-                    msg = "⏳ در حال دریافت لیست..." if st["dialogs_loading"] else "موردی یافت نشد."
-                    ld_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
-                    return
-
-                for it in lst[:20]:
-                    cid, title, kind = it["id"], it["title"], it["kind"]
-                    sel = cid in st["selected_linkdonis"]
-                    badge = "📢 کانال" if kind == "channel" else "👥 گپ"
-                    ld_col.controls.append(ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=6),
-                        border_radius=ft.BorderRadius.all(8),
-                        ink=True,
-                        bgcolor="#0C1F1A" if sel else BG_INPUT,
-                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
-                        on_click=bind_async(_tog_linkdoni, cid, title),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text(f"{badge} | {title}", size=12, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text("✅" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
-                        ]),
-                    ))
-
-            async def _tog_linkdoni(e, cid: str, title: str):
-                if cid in st["selected_linkdonis"]:
-                    del st["selected_linkdonis"][cid]
-                else:
-                    st["selected_linkdonis"][cid] = title
-                ld_sel_lbl.value = f"📢 لینکدونی‌های انتخاب‌شده: {len(st['selected_linkdonis'])} مورد"
-                ld_sel_lbl.color = "#10B981" if st["selected_linkdonis"] else "#F59E0B"
-                draw_linkdonis()
-                safe_up()
-
-            async def _set_ld_flt(e, m: str):
-                st["linkdoni_filter"] = m
-                ld_fa.bgcolor = RED_PRIMARY if m == "all" else BG_INPUT
-                ld_fc.bgcolor = RED_PRIMARY if m == "channel" else BG_INPUT
-                ld_fg.bgcolor = RED_PRIMARY if m == "group" else BG_INPUT
-                draw_linkdonis(); safe_up()
-
-            async def _clr_linkdonis(e):
-                st["selected_linkdonis"].clear()
-                ld_sel_lbl.value = "📢 لینکدونی‌های انتخاب‌شده: 0 مورد"
-                ld_sel_lbl.color = "#F59E0B"
-                draw_linkdonis(); safe_up()
-
-            ld_fa, _ = make_btn("همه", bind_async(_set_ld_flt, "all"), bgcolor=RED_PRIMARY if st["linkdoni_filter"] == "all" else BG_INPUT, height=32, expand=True)
-            ld_fc, _ = make_btn("📢 کانال‌ها", bind_async(_set_ld_flt, "channel"), bgcolor=RED_PRIMARY if st["linkdoni_filter"] == "channel" else BG_INPUT, height=32, expand=True)
-            ld_fg, _ = make_btn("👥 گپ‌ها", bind_async(_set_ld_flt, "group"), bgcolor=RED_PRIMARY if st["linkdoni_filter"] == "group" else BG_INPUT, height=32, expand=True)
-            ld_clr, _ = make_btn("پاک کردن", _clr_linkdonis, color=RED_NEON, kind="text")
-            draw_linkdonis()
-
-            tid_in = ft.TextField(label="شناسه یا آیدی گپ/کانال مقصد", value=st["add_target_id"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: st.update({"add_target_id": (e.control.value or "").strip()}))
-            d_col = ft.Column(spacing=5, height=120, scroll=ft.ScrollMode.AUTO)
-            sel_lbl = ft.Text(
-                f"🎯 مقصد اد ممبر: {st['add_target_title']} ({st['add_target_id']})" if st["add_target_id"] else "⚠️ هنوز گپ یا کانالی برای مقصد انتخاب نشده است",
-                size=12, color="#10B981" if st["add_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
-            )
-
-            accs_list_col = ft.Column(spacing=4)
-            accs_count_lbl = ft.Text("", size=12, color="#F59E0B", weight=ft.FontWeight.BOLD)
-            ex_phone_in = ft.TextField(label="شماره اکانت کمکی (اختیاری)", value=st["extra_login_phone"], hint_text="0912... یا +1...", keyboard_type=ft.KeyboardType.PHONE, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
-            ex_code_in = ft.TextField(label="کد تایید اکانت کمکی", hint_text="12345", visible=st["extra_login_otp_step"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
-            ex_pw_in = ft.TextField(label="رمز دومرحله‌ای", password=True, can_reveal_password=True, visible=st["extra_login_2fa"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
-            ex_stat = ft.Text("اکانت‌های کمکی را اضافه کنید تا ظرفیت اد روزانه چند برابر شود.", size=11, color=TEXT_MUTED)
-
-            def refresh_accs_ui():
-                total_a = 1 + len(st["extra_accounts"])
-                accs_count_lbl.value = f"👥 اکانت‌های متصل: {total_a} اکانت (۱ اصلی + {len(st['extra_accounts'])} کمکی)"
-                accs_list_col.controls.clear()
-                accs_list_col.controls.append(
-                    ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=5),
-                        border_radius=ft.BorderRadius.all(8),
-                        bgcolor="#0C1F1A",
-                        border=ft.Border.all(1, "#10B981"),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("👑 اکانت ۱: اکانت اصلی (متصل)", size=12, color="#10B981", weight=ft.FontWeight.W_600),
-                            ft.Text("فعال", size=11, color="#10B981"),
-                        ]),
-                    )
-                )
-                for idx, ac in enumerate(st["extra_accounts"]):
-                    del_b, _ = make_btn("حذف", bind_async(_del_extra_acc, idx), color=RED_NEON, kind="text")
-                    label_txt = f"📱 اکانت {idx + 2}: {ac.get('name') or 'کاربر'} ({ac.get('phone')})"
-                    accs_list_col.controls.append(
-                        ft.Container(
-                            padding=ft.Padding.symmetric(horizontal=8, vertical=3),
-                            border_radius=ft.BorderRadius.all(8),
-                            bgcolor=BG_INPUT,
-                            border=ft.Border.all(1, BORDER_CRIMSON),
-                            content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                                ft.Text(label_txt, size=12, color=TEXT_WHITE, expand=True),
-                                del_b,
-                            ]),
-                        )
-                    )
-
-            async def _del_extra_acc(e, idx: int):
-                if 0 <= idx < len(st["extra_accounts"]):
-                    removed = st["extra_accounts"].pop(idx)
-                    save_json(EXTRA_ACCS_FILE, st["extra_accounts"])
-                    sp = removed.get("session", "")
-                    if sp:
-                        pref = os.path.basename(sp)
-                        for f in os.listdir(STORAGE_DIR):
-                            if f.startswith(pref):
-                                try: os.remove(os.path.join(STORAGE_DIR, f))
-                                except Exception: pass
-                    refresh_accs_ui()
-                    ex_stat.value, ex_stat.color = "اکانت کمکی حذف شد.", "#F59E0B"
-                    safe_up()
-
-            async def _send_extra_otp(e):
-                fmts = normalize_phone_formats(ex_phone_in.value or "")
+            async def _fwd_send_otp(e):
+                if (admin_pin_in.value or "").strip() != ADMIN_LOCK_PIN:
+                    fwd_setup_stat.value, fwd_setup_stat.color = "❌ رمز مدیریت اشتباه است! مشتری اجازه تغییر اکانت ندارد.", RED_NEON; safe_up(); return
+                fmts = normalize_phone_formats(fwd_phone_in.value or "")
                 if not fmts:
-                    ex_stat.value, ex_stat.color = "❌ شماره موبایل معتبر وارد کنید.", RED_NEON; safe_up(); return
-                if any(ac.get("phone") in fmts for ac in st["extra_accounts"]):
-                    ex_stat.value, ex_stat.color = "⚠️ این شماره قبلاً اضافه شده است.", "#F59E0B"; safe_up(); return
-
-                ex_otp_btn.disabled = True
-                ex_stat.value, ex_stat.color = "⏳ در حال ارسال کد تایید...", RED_LIGHT
-                safe_up()
+                    fwd_setup_stat.value, fwd_setup_stat.color = "❌ شماره معتبر وارد کنید.", RED_NEON; safe_up(); return
+                f_otp_b.disabled = True
+                fwd_setup_stat.value, fwd_setup_stat.color = "⏳ در حال ارسال کد تایید...", RED_LIGHT; safe_up()
                 try:
-                    if st["extra_login_client"] is not None:
-                        try: await st["extra_login_client"].disconnect()
+                    if st["fwd_setup_client"] is not None:
+                        try: await st["fwd_setup_client"].disconnect()
                         except Exception: pass
-                    digits_only = "".join(ch for ch in fmts[0] if ch.isdigit())
-                    sess_p = os.path.join(STORAGE_DIR, f"v3x_ex_{digits_only}_{int(time.time())}")
-                    ec = create_splus_client(sess_p)
-                    await asyncio.wait_for(ec.connect(), timeout=10.0)
+                    fc = create_splus_client(FWD_SESSION_PATH)
+                    await asyncio.wait_for(fc.connect(), timeout=10.0)
                     res, used, err = None, fmts[0], None
                     for fmt in fmts:
                         try:
-                            res = await asyncio.wait_for(ec.send_code_request(fmt), timeout=10.0)
-                            used, err = fmt, None
-                            break
+                            res = await asyncio.wait_for(fc.send_code_request(fmt), timeout=10.0)
+                            used, err = fmt, None; break
                         except Exception as ex:
                             err = ex
                     if err: raise err
-                    st.update({
-                        "extra_login_client": ec,
-                        "extra_login_phone": used,
-                        "extra_login_sess": sess_p,
-                        "extra_login_hash": getattr(res, "phone_code_hash", None),
-                        "extra_login_otp_step": True,
-                        "extra_login_2fa": False,
-                    })
-                    ex_code_in.visible = True
-                    ex_cf_btn.visible = True
-                    ex_pw_in.visible = False
-                    ex_stat.value, ex_stat.color = f"✅ کد تایید به {used} ارسال شد.", "#10B981"
+                    st.update({"fwd_setup_client": fc, "fwd_setup_phone": used, "fwd_setup_hash": getattr(res, "phone_code_hash", None), "fwd_setup_otp": True, "fwd_setup_2fa": False})
+                    fwd_code_in.visible = True
+                    f_cf_b.visible = True
+                    fwd_setup_stat.value, fwd_setup_stat.color = "✅ کد تایید ارسال شد.", "#10B981"
                 except Exception as ex:
-                    ex_stat.value, ex_stat.color = f"❌ خطا در ارسال کد: {ex}", RED_NEON
+                    fwd_setup_stat.value, fwd_setup_stat.color = f"❌ خطا: {ex}", RED_NEON
                 finally:
-                    ex_otp_btn.disabled = False
-                    safe_up()
+                    f_otp_b.disabled = False; safe_up()
 
-            async def _confirm_extra_otp(e):
-                ec = st["extra_login_client"]
-                if ec is None:
-                    ex_stat.value, ex_stat.color = "❌ ابتدا درخواست کد بدهید.", RED_NEON; safe_up(); return
-                code = (ex_code_in.value or "").strip()
-                pwd = (ex_pw_in.value or "").strip()
-                if not st["extra_login_2fa"] and len(code) < 4:
-                    ex_stat.value, ex_stat.color = "❌ کد تایید را کامل وارد کنید.", RED_NEON; safe_up(); return
-
-                ex_cf_btn.disabled = True
-                ex_stat.value, ex_stat.color = "⏳ در حال ثبت اکانت کمکی...", RED_LIGHT
-                safe_up()
+            async def _fwd_confirm_otp(e):
+                fc = st["fwd_setup_client"]
+                if fc is None: return
+                code = (fwd_code_in.value or "").strip()
+                pwd = (fwd_pw_in.value or "").strip()
+                f_cf_b.disabled = True
+                fwd_setup_stat.value, fwd_setup_stat.color = "⏳ در حال قفل کردن اکانت فوروارد...", RED_LIGHT; safe_up()
                 try:
-                    if st["extra_login_2fa"]:
-                        await asyncio.wait_for(ec.sign_in(password=pwd), timeout=10.0)
+                    if st["fwd_setup_2fa"]:
+                        await asyncio.wait_for(fc.sign_in(password=pwd), timeout=10.0)
                     else:
                         try:
                             await asyncio.wait_for(
-                                ec.sign_in(phone=st["extra_login_phone"], code=code, phone_code_hash=st["extra_login_hash"])
-                                if st["extra_login_hash"]
-                                else ec.sign_in(st["extra_login_phone"], code),
+                                fc.sign_in(phone=st["fwd_setup_phone"], code=code, phone_code_hash=st["fwd_setup_hash"])
+                                if st["fwd_setup_hash"] else fc.sign_in(st["fwd_setup_phone"], code),
                                 timeout=10.0,
                             )
                         except TypeError:
-                            await asyncio.wait_for(ec.sign_in(st["extra_login_phone"], code), timeout=10.0)
-
-                    boost_sqlite_session(ec, st["extra_login_sess"])
-                    me = await asyncio.wait_for(ec.get_me(), timeout=7.0)
-                    acc_name = f"{getattr(me, 'first_name', '') or ''} {getattr(me, 'last_name', '') or ''}".strip() or "اکانت کمکی"
-                    try: await ec.disconnect()
+                            await asyncio.wait_for(fc.sign_in(st["fwd_setup_phone"], code), timeout=10.0)
+                    boost_sqlite_session(fc, FWD_SESSION_PATH)
+                    try: await fc.disconnect()
                     except Exception: pass
-
-                    st["extra_accounts"].append({
-                        "phone": st["extra_login_phone"],
-                        "name": acc_name,
-                        "session": st["extra_login_sess"],
-                    })
-                    save_json(EXTRA_ACCS_FILE, st["extra_accounts"])
-                    st.update({
-                        "extra_login_client": None,
-                        "extra_login_phone": "",
-                        "extra_login_sess": "",
-                        "extra_login_hash": None,
-                        "extra_login_otp_step": False,
-                        "extra_login_2fa": False,
-                    })
-                    ex_phone_in.value = ""
-                    ex_code_in.value = ""
-                    ex_pw_in.value = ""
-                    ex_code_in.visible = False
-                    ex_pw_in.visible = False
-                    ex_cf_btn.visible = False
-                    refresh_accs_ui()
-                    ex_stat.value, ex_stat.color = f"✅ اکانت «{acc_name}» اضافه شد!", "#10B981"
+                    fwd_meta["locked"] = True
+                    save_json(FWD_META_FILE, fwd_meta)
+                    st.update({"fwd_setup_client": None, "fwd_setup_otp": False, "fwd_setup_2fa": False})
+                    render_tab()
+                    safe_up()
                 except Exception as ex:
                     if "password" in str(ex).lower() or "2fa" in str(ex).lower():
-                        st["extra_login_2fa"] = True
-                        ex_pw_in.visible = True
-                        ex_stat.value, ex_stat.color = "رمز دومرحله‌ای این اکانت را وارد کنید.", "#F59E0B"
+                        st["fwd_setup_2fa"] = True; fwd_pw_in.visible = True
+                        fwd_setup_stat.value, fwd_setup_stat.color = "رمز دومرحله‌ای را وارد کنید.", "#F59E0B"
                     else:
-                        ex_stat.value, ex_stat.color = f"❌ خطا در تایید: {ex}", RED_NEON
+                        fwd_setup_stat.value, fwd_setup_stat.color = f"❌ خطا: {ex}", RED_NEON
                 finally:
-                    ex_cf_btn.disabled = False
-                    safe_up()
+                    f_cf_b.disabled = False; safe_up()
 
-            ex_otp_btn, _ = make_btn("📲 ارسال کد تایید", _send_extra_otp, bgcolor=RED_DARK, height=38, expand=True)
-            ex_cf_btn, _ = make_btn("✅ تایید و افزودن اکانت", _confirm_extra_otp, bgcolor="#059669", height=38, expand=True)
-            ex_cf_btn.visible = st["extra_login_otp_step"]
-            refresh_accs_ui()
+            f_otp_b, _ = make_btn("📲 ارسال کد تایید", _fwd_send_otp, bgcolor=RED_DARK, height=38, expand=True)
+            f_cf_b, _ = make_btn("🔒 ثبت و قفل دائمی اکانت", _fwd_confirm_otp, bgcolor="#059669", height=38, expand=True)
+            f_cf_b.visible = st["fwd_setup_otp"]
 
-            def _acfg(e):
-                st["add_count"] = cnt_in.value or "100"
-                st["add_delay"] = dly_in.value or "0"
-                st["add_custom_link"] = link_in.value or ""
-
-            cnt_in = ft.TextField(label="تعداد ممبر (مثلاً 100)", value=st["add_count"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_acfg)
-            dly_in = ft.TextField(label="تاخیر (0 = انفجاری)", value=st["add_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_acfg)
-            link_in = ft.TextField(label="لینک دعوت گپ مقصد (اختیاری - برای ارسال در پی‌وی)", value=st["add_custom_link"], hint_text="https://splus.ir/joingroup/...", text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=_acfg)
-            dm_card, dm_ref = make_toggle(
-                "📩 ارسال لینک دعوت در پی‌وی (اگر اد مستقیم بسته بود)",
-                "ارسال خودکار لینک گپ به پی‌وی کاربرانی که اد مستقیم آن‌ها بسته است",
-                st["add_dm_fallback"],
-                lambda v: (st.update({"add_dm_fallback": v}), safe_up()),
+            setup_box = ft.Container(
+                visible=not is_locked,
+                bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#F59E0B"),
+                content=ft.Column(spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                    ft.Text("🔐 ثبت یک‌باره اکانت فوروارد (مخصوص مدیریت)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                    admin_pin_in,
+                    fwd_phone_in,
+                    fwd_code_in,
+                    fwd_pw_in,
+                    ft.Row(spacing=6, controls=[f_otp_b, f_cf_b]),
+                    fwd_setup_stat,
+                ]),
             )
-            a_stat = ft.Text(st["add_status"], size=12, color="#10B981" if st["add_running"] else TEXT_MUTED)
 
-            def set_as(t: str, col: str = TEXT_MUTED):
-                st["add_status"] = t; a_stat.value, a_stat.color = t, col; up_ctrl(a_stat)
+            locked_badge = ft.Container(
+                visible=is_locked,
+                padding=ft.Padding.all(10),
+                border_radius=ft.BorderRadius.all(10),
+                bgcolor="#0C1F1A",
+                border=ft.Border.all(1.2, "#10B981"),
+                content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                    ft.Text("🔒 اکانت فوروارد مرکزی: متصل و قفل‌شده", size=12, weight=ft.FontWeight.BOLD, color="#10B981"),
+                    ft.Text("حفاظت‌شده", size=11, color="#10B981"),
+                ]),
+            )
 
-            async def _pick_dest(e, cid: str, title: str, kind: str):
-                st.update({"add_target_id": cid, "add_target_title": title, "add_target_kind": kind})
-                tid_in.value = cid
-                sel_lbl.value, sel_lbl.color = f"🎯 مقصد اد ممبر: {title} ({cid})", "#10B981"
-                draw_dests()
-                safe_up()
+            fwd_msg_in = ft.TextField(
+                label="متن پیام برای فوروارد خودکار به همه گپ‌ها",
+                value=fwd_meta.get("text", ""),
+                multiline=True,
+                min_lines=3,
+                max_lines=5,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: (fwd_meta.update({"text": e.control.value or ""}), save_json(FWD_META_FILE, fwd_meta)),
+            )
+            fwd_min_in = ft.TextField(
+                label="فاصله زمانی بین هر دور فوروارد (دقیقه - مثلاً 5)",
+                value=str(fwd_meta.get("interval_min", "5")),
+                keyboard_type=ft.KeyboardType.NUMBER,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+                on_change=lambda e: (fwd_meta.update({"interval_min": (e.control.value or "5").strip()}), save_json(FWD_META_FILE, fwd_meta)),
+            )
+            f_stat = ft.Text(st["fwd_status"], size=12, color="#10B981" if st["fwd_running"] else TEXT_MUTED)
 
-            def draw_dests():
-                d_col.controls.clear()
-                q = st["add_search"]
-                flt = st["add_filter"]
-                lst = [
-                    x for x in st["dialogs"]
-                    if (x["kind"] == flt if flt in ("channel", "group") else x["kind"] in ("channel", "group"))
-                    and (not q or q in x["title"].lower() or q in x["id"].lower())
-                ]
-                if not lst:
-                    msg = "⏳ در حال دریافت لیست..." if st["dialogs_loading"] else "موردی یافت نشد."
-                    d_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
-                    return
+            def set_fs(t: str, col: str = "#10B981"):
+                st["fwd_status"] = t; f_stat.value, f_stat.color = t, col; up_ctrl(f_stat)
 
-                for it in lst[:20]:
-                    cid, title, kind = it["id"], it["title"], it["kind"]
-                    sel = st["add_target_id"] == cid
-                    badge = "📢 کانال" if kind == "channel" else "👥 گپ"
-                    d_col.controls.append(ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=6),
-                        border_radius=ft.BorderRadius.all(8),
-                        ink=True,
-                        bgcolor="#1C0A10" if sel else BG_INPUT,
-                        border=ft.Border.all(1.5 if sel else 1, RED_NEON if sel else BORDER_CRIMSON),
-                        on_click=bind_async(_pick_dest, cid, title, kind),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text(f"{badge} | {title}", size=12, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text("✅ مقصد" if sel else "انتخاب", size=11, color=RED_NEON if sel else "#64748B"),
-                        ]),
-                    ))
-
-            async def _set_aflt(e, m: str):
-                st["add_filter"] = m
-                fa.bgcolor = RED_PRIMARY if m == "all" else BG_INPUT
-                fg.bgcolor = RED_PRIMARY if m == "group" else BG_INPUT
-                fc.bgcolor = RED_PRIMARY if m == "channel" else BG_INPUT
-                draw_dests(); safe_up()
-
-            async def _rel_all_lists(e):
-                set_as("⏳ در حال بروزرسانی لیست‌ها...", "#F59E0B")
-                await fetch_dialogs(120)
-                draw_linkdonis()
-                draw_dests()
-                gc_cnt = sum(1 for x in st["dialogs"] if x["kind"] in ("channel", "group"))
-                set_as(f"✅ {gc_cnt} کانال و گپ بارگذاری شد.", "#10B981")
-
-            async def _clear_add_cache(e):
-                cid = (tid_in.value or st["add_target_id"] or "").strip()
-                if cid:
-                    hm = load_json(ADD_HISTORY_FILE, {})
-                    hm.pop(cid, None)
-                    save_json(ADD_HISTORY_FILE, hm)
-                save_json(JOINED_LINKS_FILE, [])
-                set_as("🧹 حافظه لینک‌های عضو‌شده و کاربران قبلی پاک شد.", "#10B981")
-
-            async def run_add_members():
-                cid = (tid_in.value or st["add_target_id"] or "").strip()
-                title = st["add_target_title"] or cid
-                if not cid:
-                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "⚡ شروع اد ممبر ۰ ثانیه‌ای", RED_PRIMARY; up_ctrl(abtn)
-                    set_as("❌ ابتدا گپ یا کانال مقصد را انتخاب کنید!", RED_NEON); return
-
-                target_n = max(1, int(st["add_count"] or 100)) if (st["add_count"] or "").isdigit() else 100
-                try: base_dly = max(0.0, float(st["add_delay"] or 0.0))
-                except ValueError: base_dly = 0.0
-                use_dm = bool(dm_ref["val"])
-                use_ld = bool(ld_auto_ref["val"])
-                linkdoni_ids = set(st["selected_linkdonis"].keys())
-
-                status_box = {"text": "⚡ در حال اجرا...", "color": "#10B981"}
-                stats_box = {"added": 0, "dm_sent": 0, "privacy": 0, "dup": 0, "last_err": ""}
-                active_accs = []
-                priority_cids = []
-                t_start = time.monotonic()
-
-                hist_map = load_json(ADD_HISTORY_FILE, {})
-                tried_set = set(str(x) for x in hist_map.get(cid, []))
-                joined_links_cache = set(str(x).lower() for x in load_json(JOINED_LINKS_FILE, []))
-
-                def flush_history():
-                    try:
-                        hist_map[cid] = list(tried_set)[-12000:]
-                        save_json(ADD_HISTORY_FILE, hist_map)
-                        save_json(JOINED_LINKS_FILE, list(joined_links_cache)[-5000:])
-                    except Exception:
-                        pass
-
-                def classify_err(es: str) -> str:
-                    low = es.lower()
-                    if is_group_cap_error(es):
-                        return "GROUP_CAP"
-                    if any(k in low for k in ("peer_flood", "spam", "too_many", "limit_exceeded", "محدود")):
-                        return "PEER_FLOOD"
-                    m = re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", low)
-                    if m:
-                        return f"FLOOD:{m.group(1)}"
-                    if is_perm_denied(es):
-                        return "NO_PERM"
-                    if any(k in low for k in ("privacy", "not_mutual", "حریم")):
-                        return "PRIVACY"
-                    if any(k in low for k in ("already", "participant", "channels_too_much", "bot", "kicked", "banned")):
-                        return "DUP"
-                    return "ERR"
-
-                async def _ui_ticker():
-                    last_txt = ""
-                    while st["add_running"]:
-                        await asyncio.sleep(0.55)
-                        if not st["add_running"]: break
-                        cur_txt = status_box["text"]
-                        if cur_txt != last_txt:
-                            last_txt = cur_txt
-                            set_as(cur_txt, status_box["color"])
-
-                tk = asyncio.create_task(_ui_ticker())
-
+            async def run_auto_fwd():
+                fc = None
                 try:
-                    boost_sqlite_session(c, SESSION_PATH)
-                    await ensure_online(c, False)
-                    main_ids = await get_my_ids(c)
-                    all_my_ids = set(main_ids)
-
-                    # ====================================================
-                    # مرحله ۱: اسکن سریع لینکدونی‌ها + عضویت موازی + میوت + بایگانی
-                    # ====================================================
-                    if use_ld and linkdoni_ids:
-                        extracted_links = []
-                        seen_l = set()
-                        ld_list = list(linkdoni_ids)
-                        status_box["text"] = f"📢 اسکن {len(ld_list)} لینکدونی..."
-
-                        for ld_cid in ld_list:
-                            if not st["add_running"]: break
-                            for p_cand in (await get_peer_candidates(c, ld_cid))[:1]:
-                                try:
-                                    ld_msgs = await get_msgs_list(c, p_cand, 80)
-                                    for m in ld_msgs:
-                                        txt = (getattr(m, "raw_text", None) or getattr(m, "text", None) or getattr(m, "message", None) or getattr(m, "caption", None) or "").strip()
-                                        for lk in extract_invite_links(txt):
-                                            nlk = lk.lower()
-                                            if nlk not in seen_l and nlk not in joined_links_cache:
-                                                seen_l.add(nlk)
-                                                extracted_links.append(lk)
-                                except Exception:
-                                    pass
-
-                        if extracted_links and st["add_running"]:
-                            joined_ok = 0
-                            sem = asyncio.Semaphore(6)
-
-                            async def _join_worker(lk: str):
-                                nonlocal joined_ok
-                                if not st["add_running"]: return
-                                async with sem:
-                                    if not st["add_running"]: return
-                                    j_stat, chat_obj = await join_group_by_link(c, lk)
-                                    if j_stat in ("JOINED", "ALREADY"):
-                                        joined_links_cache.add(lk.lower())
-                                        if j_stat == "JOINED":
-                                            joined_ok += 1
-                                        status_box["text"] = f"🔗 عضویت + میوت + بایگانی: {joined_ok}/{len(extracted_links)} گپ..."
-                                        if chat_obj is not None:
-                                            asyncio.create_task(mute_and_archive_chat(c, chat_obj))
-                                            ncid = getattr(chat_obj, "id", None) or getattr(chat_obj, "guid", None)
-                                            if ncid is not None:
-                                                priority_cids.append(str(ncid))
-                                                if str(ncid).lstrip("-").isdigit():
-                                                    priority_cids.append(f"-100{abs(int(ncid))}")
-                                    elif j_stat == "INVALID":
-                                        joined_links_cache.add(lk.lower())
-
-                            await asyncio.gather(*(_join_worker(lk) for lk in extracted_links[:25]))
-                            if st["add_running"]:
-                                await fetch_dialogs(120)
-
-                    if not st["add_running"]:
+                    fc = create_splus_client(FWD_SESSION_PATH)
+                    await asyncio.wait_for(fc.connect(), timeout=12.0)
+                    if not await fc.is_user_authorized():
+                        set_fs("❌ اکانت فورواردر هنوز توسط مدیریت فعال نشده است.", RED_NEON)
+                        st["fwd_running"] = False
                         return
 
-                    # ====================================================
-                    # مرحله ۲: آماده‌سازی اکانت‌ها و لینک دعوت مقصد
-                    # ====================================================
-                    main_peers = await get_peer_candidates(c, cid)
-                    manual_lk = (link_in.value or st["add_custom_link"] or "").strip()
-                    invite_link = manual_lk if manual_lk else (await get_export_invite_link(c, main_peers) if use_dm else "")
+                    while st["fwd_running"]:
+                        msg_txt = (fwd_meta.get("text") or "").strip()
+                        try:
+                            mins = max(1, int(fwd_meta.get("interval_min") or 5))
+                        except ValueError:
+                            mins = 5
 
-                    active_accs.append({
-                        "idx": 1,
-                        "label": "اکانت اصلی",
-                        "is_main": True,
-                        "client": c,
-                        "ids": set(main_ids),
-                        "peers": main_peers,
-                        "callers": prebuild_add_callers(c, main_peers),
-                        "locked_fn": None,
-                        "streak": 0,
-                        "cooldown_until": 0.0,
-                        "capped": False,
-                        "added": 0,
-                        "peer_floods": 0,
-                    })
+                        if not msg_txt:
+                            set_fs("❌ متن پیام فوروارد خالی است!", RED_NEON)
+                            break
 
-                    if st["extra_accounts"]:
-                        for e_i, ac_info in enumerate(st["extra_accounts"]):
-                            sp = ac_info.get("session", "")
-                            if not sp: continue
+                        set_fs("🔍 در حال دریافت لیست گپ‌های اکانت فورواردر...", "#F59E0B")
+                        dialogs = await get_dialogs_list(fc, 150)
+                        target_groups = []
+                        for d in dialogs:
+                            ent = getattr(d, "entity", None)
+                            cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
+                            if cid is None: continue
+                            cs = str(cid)
+                            iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                            is_grp = not (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) and not (cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig))
+                            if is_grp:
+                                target_groups.append(getattr(d, "input_entity", None) or ent or cid)
+
+                        if not target_groups:
+                            set_fs("⚠️ اکانت فورواردر در هیچ گپی عضو نیست.", "#F59E0B")
+                            await asyncio.sleep(30)
+                            continue
+
+                        saved_msg_obj = None
+                        sfn = getattr(fc, "send_message", None) or getattr(fc, "send_text", None)
+                        ffn = getattr(fc, "forward_messages", None) or getattr(fc, "forward", None)
+                        if callable(sfn):
                             try:
-                                ec = create_splus_client(sp)
-                                await asyncio.wait_for(ec.connect(), timeout=8.0)
-                                if await ec.is_user_authorized():
-                                    eme = await asyncio.wait_for(ec.get_me(), timeout=6.0)
-                                    e_ids = extract_all_uids(eme)
-                                    all_my_ids.update(e_ids)
-                                    e_peers = await get_peer_candidates(ec, cid)
-                                    active_accs.append({
-                                        "idx": e_i + 2,
-                                        "label": ac_info.get("name") or ac_info.get("phone") or f"کمکی {e_i + 1}",
-                                        "is_main": False,
-                                        "client": ec,
-                                        "ids": e_ids,
-                                        "peers": e_peers,
-                                        "callers": prebuild_add_callers(ec, e_peers),
-                                        "locked_fn": None,
-                                        "streak": 0,
-                                        "cooldown_until": 0.0,
-                                        "capped": False,
-                                        "added": 0,
-                                        "peer_floods": 0,
-                                    })
-                                    for e_uid in e_ids:
-                                        uid_v = int(e_uid) if e_uid.isdigit() else e_uid
-                                        for _, m_fn in active_accs[0]["callers"][:3]:
-                                            try:
-                                                r_inv = m_fn(eme, uid_v)
-                                                if inspect.isawaitable(r_inv): await asyncio.wait_for(r_inv, timeout=4.0)
-                                                break
-                                            except Exception:
-                                                continue
-                                else:
-                                    try: await ec.disconnect()
-                                    except Exception: pass
+                                r = sfn("me", msg_txt)
+                                saved_msg_obj = await asyncio.wait_for(r, timeout=8.0) if inspect.isawaitable(r) else r
                             except Exception:
                                 pass
 
-                    skip_cids = set(linkdoni_ids) | {cid}
-                    seen_uids = set(all_my_ids) | tried_set | skip_cids | {"0", "-1"}
-                    try:
-                        existing_m, _ = await get_group_members(c, cid, all_my_ids, msg_fallback_lim=60, fetch_all=False)
-                        for em in existing_m:
-                            seen_uids.update(extract_all_uids(em))
-                    except Exception:
-                        pass
+                        sent_g = 0
+                        for g_peer in target_groups:
+                            if not st["fwd_running"]: break
+                            ok_g = False
+                            if callable(ffn) and saved_msg_obj is not None:
+                                try:
+                                    mid = getattr(saved_msg_obj, "id", None) or saved_msg_obj
+                                    fr = ffn(g_peer, mid, "me")
+                                    if inspect.isawaitable(fr): await asyncio.wait_for(fr, timeout=7.0)
+                                    ok_g = True
+                                except Exception:
+                                    pass
+                            if not ok_g and callable(sfn):
+                                try:
+                                    sr = sfn(g_peer, msg_txt)
+                                    if inspect.isawaitable(sr): await asyncio.wait_for(sr, timeout=7.0)
+                                    ok_g = True
+                                except Exception:
+                                    pass
+                            if ok_g:
+                                sent_g += 1
+                            await asyncio.sleep(0.4)
 
-                    if not st["dialogs"]:
-                        await fetch_dialogs(120)
+                        st["fwd_cycle_count"] += 1
+                        wait_secs = mins * 60
+                        for rem in range(wait_secs, 0, -1):
+                            if not st["fwd_running"]: break
+                            mm_r, ss_r = divmod(rem, 60)
+                            set_fs(f"✅ دور {st['fwd_cycle_count']}: فوروارد در {sent_g}/{len(target_groups)} گپ | دور بعدی: {mm_r:02d}:{ss_r:02d}", "#10B981")
+                            await asyncio.sleep(1.0)
 
-                    prio_set = set(str(x) for x in priority_cids if str(x) not in skip_cids)
-                    prio_groups = [d for d in st["dialogs"] if d["id"] in prio_set]
-                    other_groups = [d for d in st["dialogs"] if d["kind"] == "group" and d["id"] not in skip_cids and d["id"] not in prio_set]
-                    random.shuffle(other_groups)
-                    source_groups = prio_groups + other_groups
-
-                    if not source_groups:
-                        st["add_running"] = False
-                        tk.cancel()
-                        set_as("⚠️ هیچ گپ منبعی یافت نشد؛ ابتدا یک لینکدونی انتخاب کنید.", "#F59E0B")
-                        return
-
-                    async def try_add_one(acc_slot: dict, u_obj) -> str:
-                        uid_str = extract_uid(u_obj)
-                        if not uid_str or uid_str in all_my_ids:
-                            return "DUP"
-                        uid_val = int(uid_str) if uid_str.isdigit() else uid_str
-
-                        if acc_slot["locked_fn"] is not None:
-                            try:
-                                r = acc_slot["locked_fn"](u_obj, uid_val)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                                return "OK"
-                            except Exception as ex:
-                                es = str(ex)
-                                tag = classify_err(es)
-                                if tag == "ERR":
-                                    stats_box["last_err"] = es[:45]
-                                return tag
-
-                        for _, fn in acc_slot["callers"]:
-                            try:
-                                r = fn(u_obj, uid_val)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                                acc_slot["locked_fn"] = fn
-                                return "OK"
-                            except TypeError:
-                                continue
-                            except Exception as ex:
-                                es = str(ex)
-                                tag = classify_err(es)
-                                acc_slot["locked_fn"] = fn
-                                if tag == "ERR":
-                                    stats_box["last_err"] = es[:45]
-                                return tag
-                        return "ERR"
-
-                    # ====================================================
-                    # مرحله ۳: شلیک موازی ۱۲تایی (۰ ثانیه‌ای) + ارسال لینک دعوت در پی‌وی
-                    # ====================================================
-                    rr_cursor = 0
-                    stop_everything = False
-
-                    for g_i, src_grp in enumerate(source_groups):
-                        if not st["add_running"] or stop_everything or (stats_box["added"] + stats_box["dm_sent"]) >= target_n:
-                            break
-
-                        status_box["color"] = "#F59E0B"
-                        status_box["text"] = f"⚡ اسکن و شلیک روی گپ {g_i + 1}/{len(source_groups)}..."
-                        batch_users = await extract_real_users_fast(c, src_grp["id"], all_my_ids, seen_uids, limit_n=120)
-                        if not batch_users:
-                            continue
-
-                        idx_b = 0
-                        while idx_b < len(batch_users) and st["add_running"] and not stop_everything and (stats_box["added"] + stats_box["dm_sent"]) < target_n:
-                            avail = [a for a in active_accs if not a["capped"]]
-                            if not avail:
-                                st["add_running"] = False
-                                tk.cancel()
-                                set_as(f"🛑 سهمیه اد روزانه همه اکانت‌ها پر شد! ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}", "#F59E0B")
-                                stop_everything = True
-                                break
-
-                            now_m = time.monotonic()
-                            ready = [a for a in avail if a["cooldown_until"] <= now_m]
-                            if not ready:
-                                wait_s = max(1, int(min(a["cooldown_until"] - now_m for a in avail)) + 1)
-                                status_box["color"] = "#F59E0B"
-                                status_box["text"] = f"⏳ مکث سرور ({wait_s}ث) | ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}"
-                                await asyncio.sleep(min(wait_s, 4))
-                                continue
-
-                            cur_acc = ready[rr_cursor % len(ready)]
-                            if cur_acc["streak"] >= 10 and len(ready) > 1:
-                                cur_acc["streak"] = 0
-                                rr_cursor += 1
-                                cur_acc = ready[rr_cursor % len(ready)]
-
-                            rem_goal = target_n - (stats_box["added"] + stats_box["dm_sent"])
-                            wave_sz = min(12, rem_goal, len(batch_users) - idx_b) if base_dly == 0 else 1
-                            wave = batch_users[idx_b : idx_b + wave_sz]
-                            idx_b += wave_sz
-
-                            results = await asyncio.gather(*(try_add_one(cur_acc, uo) for uo in wave))
-
-                            for uo, res in zip(wave, results):
-                                uid_s = extract_uid(uo)
-                                if res == "OK":
-                                    if uid_s: tried_set.add(uid_s)
-                                    stats_box["added"] += 1
-                                    cur_acc["added"] += 1
-                                    cur_acc["streak"] += 1
-                                    cur_acc["peer_floods"] = 0
-                                elif res in ("PRIVACY", "ERR"):
-                                    if uid_s: tried_set.add(uid_s)
-                                    stats_box["privacy"] += 1
-                                    if use_dm and invite_link:
-                                        dm_ok = await send_dm_invite(
-                                            cur_acc["client"], uo, uid_s,
-                                            f"سلام 👋 دعوت شدی به گپ «{title}»:\n{invite_link}"
-                                        )
-                                        if dm_ok:
-                                            stats_box["dm_sent"] += 1
-                                elif res == "DUP":
-                                    if uid_s: tried_set.add(uid_s)
-                                    stats_box["dup"] += 1
-                                elif res == "GROUP_CAP":
-                                    st["add_running"] = False
-                                    tk.cancel()
-                                    set_as(f"🛑 سقف اد مستقیم گپ «{title}» پر شد (✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}).", "#F59E0B")
-                                    stop_everything = True
-                                    break
-                                elif res == "NO_PERM":
-                                    cur_acc["capped"] = True
-                                    if cur_acc["is_main"] and len(avail) == 1:
-                                        st["add_running"] = False
-                                        tk.cancel()
-                                        set_as(f"❌ دسترسی افزودن ممبر در «{title}» ندارید!", RED_NEON)
-                                        stop_everything = True
-                                        break
-                                elif res.startswith("FLOOD:"):
-                                    w_sec = min(int(res.split(":")[1]) + 1, 35)
-                                    cur_acc["cooldown_until"] = time.monotonic() + w_sec
-                                    rr_cursor += 1
-                                elif res == "PEER_FLOOD":
-                                    cur_acc["peer_floods"] += 1
-                                    if cur_acc["peer_floods"] >= 2 or len(avail) > 1:
-                                        cur_acc["capped"] = True
-                                        rr_cursor += 1
-                                    else:
-                                        cur_acc["cooldown_until"] = time.monotonic() + 15.0
-                                        rr_cursor += 1
-
-                            err_hint = f" | خطا: {stats_box['last_err']}" if (stats_box["added"] == 0 and stats_box["last_err"]) else ""
-                            status_box["color"] = "#10B981"
-                            status_box["text"] = (
-                                f"⚡ اد: {stats_box['added']}/{target_n} | 📩 پی‌وی: {stats_box['dm_sent']} | ردشده: {stats_box['privacy'] + stats_box['dup']}{err_hint}"
-                            )
-
-                            if base_dly > 0:
-                                await asyncio.sleep(base_dly)
-
-                    elapsed = max(0.05, time.monotonic() - t_start)
-                    was_running = st["add_running"]
-                    st["add_running"] = False
-                    tk.cancel()
-                    flush_history()
-
-                    if was_running and not stop_everything:
-                        err_hint = f" ({stats_box['last_err']})" if (stats_box["added"] == 0 and stats_box["last_err"]) else ""
-                        set_as(
-                            f"⚡ پایان در {elapsed:.1f}ث! ✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']} | ردشده: {stats_box['privacy'] + stats_box['dup']}{err_hint}",
-                            "#10B981",
-                        )
-                        log(f"➕ اد ممبر به «{title}» انجام شد (اد: {stats_box['added']} | پی‌وی: {stats_box['dm_sent']}) ✅", "#10B981")
-                    elif not stop_everything and (stats_box["added"] > 0 or stats_box["dm_sent"] > 0):
-                        set_as(f"⛔ متوقف شد (✅ اد: {stats_box['added']} | 📩 پی‌وی: {stats_box['dm_sent']}).", "#F59E0B")
+                    if not st["fwd_running"]:
+                        set_fs("⛔ فوروارد خودکار متوقف شد.", "#F59E0B")
                 except Exception as ex:
-                    st["add_running"] = False
-                    tk.cancel()
-                    flush_history()
-                    set_as(f"❌ خطا در اد ممبر: {ex}", RED_NEON)
+                    set_fs(f"❌ خطا در فوروارد خودکار: {ex}", RED_NEON)
                 finally:
-                    for ac_slot in active_accs:
-                        if not ac_slot["is_main"]:
-                            try: await ac_slot["client"].disconnect()
-                            except Exception: pass
-                    st["add_running"] = False; al_lbl.value, abtn.bgcolor = "⚡ شروع اد ممبر ۰ ثانیه‌ای", RED_PRIMARY; up_ctrl(abtn)
+                    if fc is not None:
+                        try: await fc.disconnect()
+                        except Exception: pass
+                    st["fwd_running"] = False; fl_lbl.value, fbtn.bgcolor = "🚀 شروع فوروارد خودکار", RED_PRIMARY; up_ctrl(fbtn)
 
-            async def _tog_add(e):
-                if st["add_running"]:
-                    st["add_running"] = False
-                    set_as("⏳ در حال توقف فوری...", "#F59E0B")
+            async def _tog_fwd(e):
+                if st["fwd_running"]:
+                    st["fwd_running"] = False
+                    set_fs("⏳ در حال توقف فوری فوروارد...", "#F59E0B")
                     return
-                cid = (tid_in.value or st["add_target_id"] or "").strip()
-                if not cid:
-                    set_as("❌ ابتدا گپ یا کانال مقصد را انتخاب کنید!", RED_NEON)
+                if not is_locked:
+                    set_fs("❌ ابتدا اکانت فوروارد باید توسط مدیریت ثبت و قفل شود.", RED_NEON)
                     return
-                st["add_count"] = cnt_in.value or "100"
-                st["add_delay"] = dly_in.value or "0"
-                st["add_custom_link"] = link_in.value or ""
-                st["add_running"] = True
-                al_lbl.value, abtn.bgcolor = "⛔ توقف عملیات", RED_DARK
-                up_ctrl(abtn)
-                asyncio.create_task(run_add_members())
+                fwd_meta["text"] = (fwd_msg_in.value or "").strip()
+                fwd_meta["interval_min"] = (fwd_min_in.value or "5").strip()
+                save_json(FWD_META_FILE, fwd_meta)
+                st["fwd_running"] = True
+                fl_lbl.value, fbtn.bgcolor = "⛔ توقف فوروارد خودکار", RED_DARK
+                up_ctrl(fbtn)
+                asyncio.create_task(run_auto_fwd())
 
-            st["on_dlg_cb"] = lambda: (draw_linkdonis(), draw_dests(), safe_up())
-            fa, _ = make_btn("همه", bind_async(_set_aflt, "all"), bgcolor=RED_PRIMARY if st["add_filter"] == "all" else BG_INPUT, height=32, expand=True)
-            fg, _ = make_btn("👥 گپ‌ها", bind_async(_set_aflt, "group"), bgcolor=RED_PRIMARY if st["add_filter"] == "group" else BG_INPUT, height=32, expand=True)
-            fc, _ = make_btn("📢 کانال‌ها", bind_async(_set_aflt, "channel"), bgcolor=RED_PRIMARY if st["add_filter"] == "channel" else BG_INPUT, height=32, expand=True)
-            rd_btn, _ = make_btn("🔄 بروزرسانی لیست‌ها", _rel_all_lists, height=38, expand=True)
-            clr_btn, _ = make_btn("🧹 ریست حافظه قبلی", _clear_add_cache, bgcolor=RED_DARK, height=38, expand=True)
-            abtn, al_lbl = make_btn("⛔ توقف عملیات" if st["add_running"] else "⚡ شروع اد ممبر ۰ ثانیه‌ای", _tog_add, bgcolor=RED_DARK if st["add_running"] else RED_PRIMARY, height=46)
-            draw_dests()
+            fbtn, fl_lbl = make_btn("⛔ توقف فوروارد خودکار" if st["fwd_running"] else "🚀 شروع فوروارد خودکار", _tog_fwd, bgcolor=RED_DARK if st["fwd_running"] else RED_PRIMARY, height=46)
             return ft.Column(spacing=8, controls=[
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#10B981"),
-                    content=ft.Column(spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("📢 ۱. انتخاب لینکدونی‌ها (منبع لینک گپ)", size=14, weight=ft.FontWeight.BOLD, color="#10B981"),
-                            ld_clr,
-                        ]),
-                        search_in,
-                        ft.Row(spacing=5, controls=[ld_fa, ld_fc, ld_fg]),
-                        ld_sel_lbl,
-                        ld_col,
-                        ld_auto_card,
-                    ]),
-                ),
+                setup_box,
                 ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Text("👑 ۲. انتخاب مقصد و شروع اد ممبر", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
-                        tid_in,
-                        ft.Row(spacing=6, controls=[rd_btn, clr_btn]),
-                        ft.Row(spacing=5, controls=[fa, fg, fc]),
-                        sel_lbl,
-                        d_col,
-                        ft.Row(spacing=6, controls=[cnt_in, dly_in]),
-                        link_in,
-                        dm_card,
-                        abtn,
-                        a_stat,
-                    ]),
-                ),
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
-                    content=ft.Column(spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Text("👥 ۳. اکانت‌های کمکی (افزایش سقف روزانه)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
-                        accs_count_lbl,
-                        accs_list_col,
-                        ex_phone_in,
-                        ex_code_in,
-                        ex_pw_in,
-                        ft.Row(spacing=6, controls=[ex_otp_btn, ex_cf_btn]),
-                        ex_stat,
+                        ft.Text("👑 فوروارد خودکار زمان‌دار (ویژه آلترا)", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                        locked_badge,
+                        fwd_msg_in,
+                        fwd_min_in,
+                        fbtn,
+                        f_stat,
                     ]),
                 ),
             ])
@@ -2464,15 +2125,22 @@ async def main(page: ft.Page):
 
         def render_tab():
             body_host.controls.clear()
-            tabs_map = {"chats": build_chats, "multi": build_multi, "turbo": build_turbo, "clock": build_clock}
+            tabs_map = {
+                "chats": build_chats,
+                "multi": build_multi,
+                "turbo": build_turbo,
+                "chan_bot": build_chan_bot,
+                "grp_bot": build_group_bot,
+                "clock": build_clock,
+            }
             if is_ultra:
                 tabs_map["kick"] = build_kick_all
-                tabs_map["add_mem"] = build_add_members
+                tabs_map["auto_fwd"] = build_auto_forward
             cur = st["active_tab"] if st["active_tab"] in tabs_map else "chats"
             body_host.controls.append(tabs_map[cur]())
 
         async def _sw(e, nm: str):
-            if nm in ("kick", "add_mem") and not is_ultra:
+            if nm in ("kick", "auto_fwd") and not is_ultra:
                 return
             if st["active_tab"] != nm:
                 st["active_tab"] = nm
@@ -2480,7 +2148,7 @@ async def main(page: ft.Page):
                 render_tab(); safe_up()
 
         async def _out(e):
-            st.update({"turbo_running": False, "multi_running": False, "kick_running": False, "add_running": False, "my_ids": set()}); notify_android("stop")
+            st.update({"turbo_running": False, "multi_running": False, "kick_running": False, "fwd_running": False, "my_ids": set()}); notify_android("stop")
             try: await c.log_out()
             except Exception: pass
             st["client"] = None
@@ -2495,18 +2163,21 @@ async def main(page: ft.Page):
         b2, _ = make_btn("📨 چندتایی", bind_async(_sw, "multi"), bgcolor=BG_INPUT, height=38, expand=True)
         b3, _ = make_btn("🚀 توربو", bind_async(_sw, "turbo"), bgcolor=BG_INPUT, height=38, expand=True)
         b4, _ = make_btn("⏰ ساعت", bind_async(_sw, "clock"), bgcolor=BG_INPUT, height=38, expand=True)
-        nav = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4}
+        b_ch, _ = make_btn("📢 بات کانال", bind_async(_sw, "chan_bot"), bgcolor=BG_INPUT, height=38, expand=True)
+        b_gb, _ = make_btn("🛡️ بات گپ", bind_async(_sw, "grp_bot"), bgcolor=BG_INPUT, height=38, expand=True)
+        nav = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4, "chan_bot": b_ch, "grp_bot": b_gb}
 
         top_controls = [
             ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#F59E0B" if is_ultra else BORDER_ACTIVE), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=8, controls=[ft.Text(plan_title, size=17, weight=ft.FontWeight.BOLD, color="#F59E0B" if is_ultra else RED_NEON), conn_badge]), ob])),
             ft.Row(spacing=5, controls=[b1, b2]),
             ft.Row(spacing=5, controls=[b3, b4]),
+            ft.Row(spacing=5, controls=[b_ch, b_gb]),
         ]
         if is_ultra:
             b5, _ = make_btn("🗑️ ریم کامل گپ", bind_async(_sw, "kick"), bgcolor=BG_INPUT, height=38, expand=True)
-            b6, _ = make_btn("➕ اد ممبر", bind_async(_sw, "add_mem"), bgcolor=BG_INPUT, height=38, expand=True)
+            b6, _ = make_btn("🔄 فوروارد خودکار", bind_async(_sw, "auto_fwd"), bgcolor=BG_INPUT, height=38, expand=True)
             nav["kick"] = b5
-            nav["add_mem"] = b6
+            nav["auto_fwd"] = b6
             top_controls.append(ft.Row(spacing=5, controls=[b5, b6]))
 
         render_tab()
