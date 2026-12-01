@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.1.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -74,6 +74,7 @@ from splusthon.network import MTProtoSender
 
 
 # === V3X_DIRECT_UPLOAD_BEGIN ===
+import ssl as _v3x_ssl, shutil as _v3x_shutil
 import asyncio
 import os
 import re
@@ -160,7 +161,17 @@ async def _upload_to_file_server(client, file_path):
     raise RuntimeError(f'آپلود روی سرور فایل انجام نشد: {last_err}')
 
 async def _v3x_direct_upload(cli, file_path: str):
-    return await _upload_to_file_server(cli, file_path)
+    if not file_path or not os.path.exists(file_path):
+        raise FileNotFoundError("فایل انتخاب‌شده در حافظه گوشی یافت نشد")
+    if os.path.getsize(file_path) == 0:
+        raise ValueError("فایل انتخاب‌شده خالی است")
+    _orig_ctx = getattr(_v3x_ssl, "_create_default_https_context", None)
+    try:
+        _v3x_ssl._create_default_https_context = _v3x_ssl._create_unverified_context
+        return await _upload_to_file_server(cli, file_path)
+    finally:
+        if _orig_ctx is not None:
+            _v3x_ssl._create_default_https_context = _orig_ctx
 # === V3X_DIRECT_UPLOAD_END ===
 
 def load_json(path: str, default):
@@ -959,41 +970,44 @@ async def main(page: ft.Page):
             last_err = "خطا در ارتباط با کانال"
 
             uploaded_input = None
-            if cp and os.path.exists(cp):
+            if cp:
+                if not os.path.exists(cp):
+                    return False, "فایل عکس/ویدیو در حافظه گوشی پیدا نشد؛ دوباره انتخاب کنید."
                 try:
-                    uploaded_input = await asyncio.wait_for(_v3x_direct_upload(cli, cp), timeout=45.0)
+                    uploaded_input = await asyncio.wait_for(_v3x_direct_upload(cli, cp), timeout=55.0)
                 except Exception as e_up:
-                    return False, f"خطا در آپلود رسانه: {e_up}"
+                    err_txt = str(e_up).strip() or type(e_up).__name__
+                    return False, f"خطا در آپلود رسانه: {err_txt}"
 
             for peer in cands[:3]:
                 if peer is None:
                     continue
                 if uploaded_input is not None:
                     try:
-                        await asyncio.wait_for(cli.send_file(peer, uploaded_input, caption=cap), timeout=15.0)
-                        return True, "کلیپ/عکس و متن در کانال منتشر شد ✅"
+                        await asyncio.wait_for(cli.send_file(peer, uploaded_input, caption=cap), timeout=20.0)
+                        return True, "عکس/کلیپ و متن در کانال منتشر شد ✅"
                     except TypeError:
                         try:
-                            await asyncio.wait_for(cli.send_file(peer, uploaded_input), timeout=15.0)
+                            await asyncio.wait_for(cli.send_file(peer, uploaded_input), timeout=20.0)
                             if cap:
                                 await asyncio.wait_for(cli.send_message(peer, cap), timeout=8.0)
-                            return True, "کلیپ/عکس و متن در کانال منتشر شد ✅"
+                            return True, "عکس/کلیپ و متن در کانال منتشر شد ✅"
                         except Exception as e_f:
-                            last_err = str(e_f)
+                            last_err = str(e_f).strip() or type(e_f).__name__
                     except Exception as e_f:
-                        last_err = str(e_f)
+                        last_err = str(e_f).strip() or type(e_f).__name__
                 elif murl or cap:
                     full_txt = f"{cap}\n{murl}".strip() if (cap and murl) else (murl or cap)
                     try:
                         await asyncio.wait_for(cli.send_message(peer, full_txt), timeout=8.0)
                         return True, "پست در کانال منتشر شد ✅"
                     except Exception as e_m:
-                        last_err = str(e_m)
+                        last_err = str(e_m).strip() or type(e_m).__name__
                 else:
                     return False, "کلیپ، لینک یا متنی وارد نشده است."
             return False, f"ارسال ناموفق: {last_err}"
         except Exception as ex:
-            return False, f"خطا: {ex}"
+            return False, f"خطا: {str(ex).strip() or type(ex).__name__}"
 
     async def _sync_chan_receipts(cli):
         if not st["chan_tasks"] or st.get("bg_helper_inp") is None:
@@ -1609,8 +1623,12 @@ async def main(page: ft.Page):
 
                     cp = (task_obj.get("clip_path") or "").strip()
                     has_att = False
-                    if cp and os.path.exists(cp):
+                    if cp:
+                        if not os.path.exists(cp):
+                            return
                         has_att = await _send_bg_cmd(cli, file_path=cp)
+                        if not has_att:
+                            return
 
                     payload = {
                         "task_id": task_obj["task_id"],
@@ -1764,8 +1782,18 @@ async def main(page: ft.Page):
                     c_stat.value, c_stat.color = "❌ فرمت تاریخ یا ساعت نامعتبر است (مثال: 2026-12-01).", RED_NEON; safe_up(); return
 
                 when_str = target_dt.strftime("%Y-%m-%d %H:%M")
+                tid_new = str(int(time.time() * 1000))
+                if cp and os.path.exists(cp):
+                    try:
+                        ext_c = os.path.splitext(cp)[1] or ".dat"
+                        perm_cp = os.path.join(STORAGE_DIR, f"chan_media_{tid_new}{ext_c}")
+                        if os.path.abspath(cp) != os.path.abspath(perm_cp):
+                            _v3x_shutil.copy2(cp, perm_cp)
+                            cp = perm_cp
+                    except Exception:
+                        pass
                 task_obj = {
-                    "task_id": str(int(time.time() * 1000)),
+                    "task_id": tid_new,
                     "channel_id": cid,
                     "channel_title": st["chan_target_title"] or cid,
                     "clip_path": cp,
@@ -2343,32 +2371,90 @@ async def main(page: ft.Page):
         # ==========================================
         # تب اختصاصی آلترا ۲: فوروارد خودکار هوشمند و دائمی (سریع و بدون هنگ)
         # ==========================================
+        # تب اختصاصی آلترا ۲: فوروارد خودکار با اکانت اختصاصی هر مشتری
+        # ==========================================
         def build_auto_forward():
-            FWD_USER_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_fwd_railway_cfg.json")
+            FWD_USER_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_customer_fwd_cfg.json")
+            FWD_SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_customer_fwd_session")
+
             user_fwd_cfg = load_json(FWD_USER_CFG_FILE, {
+                "fwd_phone": "",
+                "fwd_name": "",
+                "fwd_logged_in": False,
+                "src_source": "fwd",
                 "src_chat_id": "",
                 "src_chat_title": "",
-                "src_chat_kind": "channel",
                 "src_msg_id": None,
                 "src_msg_preview": "",
                 "interval_min": "5",
-                "server_active": False,
+                "running": False,
             })
 
+            st.setdefault("fwd_cli", None)
+            st.setdefault("fwd_phone_hash", "")
+            st.setdefault("fwd_dialogs", [])
+            st.setdefault("fwd_dialog_entities", {})
+            st.setdefault("fwd_src_source", user_fwd_cfg.get("src_source", "fwd"))
             st.setdefault("fwd_filter", "all")
             st.setdefault("fwd_src_id", str(user_fwd_cfg.get("src_chat_id", "")))
             st.setdefault("fwd_src_title", str(user_fwd_cfg.get("src_chat_title", "")))
-            st.setdefault("fwd_src_kind", str(user_fwd_cfg.get("src_chat_kind", "channel")))
             st.setdefault("fwd_src_msgs", [])
-            st["fwd_running"] = bool(user_fwd_cfg.get("server_active", False))
+            st["fwd_running"] = bool(user_fwd_cfg.get("running", False))
+
+            def _norm_fwd_phone(raw_p: str) -> str:
+                digits = re.sub(r"\D+", "", raw_p or "")
+                if digits.startswith("0098"):
+                    digits = "98" + digits[4:]
+                elif digits.startswith("0") and len(digits) == 11:
+                    digits = "98" + digits[1:]
+                elif len(digits) == 10 and digits.startswith("9"):
+                    digits = "98" + digits
+                return "+" + digits if digits else ""
+
+            async def _get_customer_fwd_client():
+                from splusthon import SoroushClient as _FwdSClient
+                cli_f = st.get("fwd_cli")
+                if cli_f is None:
+                    cli_f = _FwdSClient(FWD_SESSION_PATH, API_ID, API_HASH)
+                    st["fwd_cli"] = cli_f
+                if not cli_f.is_connected():
+                    await asyncio.wait_for(cli_f.connect(), timeout=10.0)
+                return cli_f
+
+            fwd_phone_in = ft.TextField(
+                label="شماره اکانت فوروارد اختصاصی شما (مثال: 09123456789)",
+                value=str(user_fwd_cfg.get("fwd_phone", "")),
+                keyboard_type=ft.KeyboardType.PHONE,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+                on_change=lambda e: (user_fwd_cfg.update({"fwd_phone": (e.control.value or "").strip()}), save_json(FWD_USER_CFG_FILE, user_fwd_cfg)),
+            )
+            fwd_code_in = ft.TextField(
+                label="کد تایید ورود اکانت فوروارد",
+                value="",
+                keyboard_type=ft.KeyboardType.NUMBER,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+            )
+            fwd_acc_badge = ft.Text(
+                f"✅ اکانت فوروارد متصل است: {user_fwd_cfg.get('fwd_name', '')} ({user_fwd_cfg.get('fwd_phone', '')})"
+                if user_fwd_cfg.get("fwd_logged_in")
+                else "⚠️ هنوز اکانت اختصاصی برای فوروارد وارد نکرده‌اید",
+                size=12,
+                weight=ft.FontWeight.BOLD,
+                color="#10B981" if user_fwd_cfg.get("fwd_logged_in") else "#F59E0B",
+            )
 
             fwd_chats_col = ft.Column(spacing=4, height=130, scroll=ft.ScrollMode.AUTO)
-            fwd_msgs_col = ft.Column(spacing=4, height=150, scroll=ft.ScrollMode.AUTO)
+            fwd_msgs_col = ft.Column(spacing=4, height=145, scroll=ft.ScrollMode.AUTO)
 
             def _fwd_sel_summary() -> str:
                 if user_fwd_cfg.get("src_chat_id") and user_fwd_cfg.get("src_msg_id") is not None:
-                    return f"✅ انتخاب‌شده از اکانت اصلی: «{user_fwd_cfg.get('src_msg_preview', 'پیام')}» در «{user_fwd_cfg.get('src_chat_title', '')}» (#{user_fwd_cfg.get('src_msg_id')})"
-                return "⚠️ یک چنل، گپ یا پی‌وی از اکانت اصلی خود و سپس پیام آن را انتخاب کنید"
+                    src_tag = "اکانت فوروارد" if user_fwd_cfg.get("src_source", "fwd") == "fwd" else "اکانت اصلی"
+                    return f"✅ پیام انتخاب‌شده ({src_tag}): «{user_fwd_cfg.get('src_msg_preview', 'پیام')}» در «{user_fwd_cfg.get('src_chat_title', '')}» (#{user_fwd_cfg.get('src_msg_id')})"
+                return "⚠️ یک چنل، گپ یا پی‌وی و سپس پیام مورد نظر برای فوروارد را انتخاب کنید"
 
             sel_fwd_lbl = ft.Text(
                 _fwd_sel_summary(),
@@ -2387,7 +2473,7 @@ async def main(page: ft.Page):
                 on_change=lambda e: (user_fwd_cfg.update({"interval_min": (e.control.value or "5").strip()}), save_json(FWD_USER_CFG_FILE, user_fwd_cfg)),
             )
             f_stat = ft.Text(
-                "✅ فوروارد خودکار فعال است؛ حتی با بسته بودن برنامه اجرا می‌شود." if st["fwd_running"] else "آماده شروع فوروارد خودکار",
+                "✅ فوروارد خودکار با اکانت اختصاصی شما فعال است." if st["fwd_running"] else "آماده شروع فوروارد خودکار با اکانت اختصاصی شما",
                 size=12,
                 color="#10B981" if st["fwd_running"] else TEXT_MUTED,
             )
@@ -2395,12 +2481,117 @@ async def main(page: ft.Page):
             def set_fs(t: str, col: str = "#10B981"):
                 st["fwd_status"] = t; f_stat.value, f_stat.color = t, col; up_ctrl(f_stat)
 
+            async def _send_fwd_login_code(e):
+                ph = _norm_fwd_phone(fwd_phone_in.value)
+                if not ph:
+                    set_fs("❌ ابتدا شماره اکانت فوروارد را وارد کنید!", RED_NEON)
+                    return
+                send_code_b.disabled = True
+                set_fs("⏳ در حال ارسال کد تایید به اکانت فوروارد...", "#F59E0B")
+                safe_up()
+                try:
+                    fcli = await _get_customer_fwd_client()
+                    sent = await asyncio.wait_for(fcli.send_code_request(ph), timeout=12.0)
+                    st["fwd_phone_hash"] = getattr(sent, "phone_code_hash", "") or ""
+                    user_fwd_cfg["fwd_phone"] = ph
+                    save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                    set_fs(f"✅ کد تایید برای {ph} ارسال شد؛ کد را در کادر پایین وارد کنید.", "#10B981")
+                except Exception as ex:
+                    set_fs(f"❌ خطا در ارسال کد: {ex}", RED_NEON)
+                finally:
+                    send_code_b.disabled = False
+                    safe_up()
+
+            async def _verify_fwd_login_code(e):
+                ph = _norm_fwd_phone(fwd_phone_in.value)
+                code_val = (fwd_code_in.value or "").strip()
+                if not ph or not code_val:
+                    set_fs("❌ شماره و کد تایید را کامل وارد کنید!", RED_NEON)
+                    return
+                verify_code_b.disabled = True
+                set_fs("⏳ در حال تایید و اتصال اکانت فوروارد...", "#F59E0B")
+                safe_up()
+                try:
+                    fcli = await _get_customer_fwd_client()
+                    try:
+                        await asyncio.wait_for(fcli.sign_in(phone=ph, code=code_val, phone_code_hash=st.get("fwd_phone_hash", "")), timeout=12.0)
+                    except TypeError:
+                        await asyncio.wait_for(fcli.sign_in(ph, code_val), timeout=12.0)
+                    me_f = await asyncio.wait_for(fcli.get_me(), timeout=8.0)
+                    fname = f"{getattr(me_f, 'first_name', '') or ''} {getattr(me_f, 'last_name', '') or ''}".strip() or ph
+                    user_fwd_cfg.update({
+                        "fwd_phone": ph,
+                        "fwd_name": fname,
+                        "fwd_logged_in": True,
+                    })
+                    save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                    fwd_code_in.value = ""
+                    fwd_acc_badge.value = f"✅ اکانت فوروارد متصل است: {fname} ({ph})"
+                    fwd_acc_badge.color = "#10B981"
+                    set_fs(f"✅ اکانت فوروارد «{fname}» با موفقیت متصل شد!", "#10B981")
+                    await _load_fwd_dialogs()
+                except Exception as ex:
+                    set_fs(f"❌ خطا در ورود اکانت فوروارد: {ex}", RED_NEON)
+                finally:
+                    verify_code_b.disabled = False
+                    safe_up()
+
+            async def _logout_fwd_account(e):
+                st["fwd_running"] = False
+                user_fwd_cfg.update({"fwd_logged_in": False, "fwd_name": "", "running": False})
+                save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                try:
+                    if st.get("fwd_cli") is not None:
+                        await st["fwd_cli"].disconnect()
+                except Exception:
+                    pass
+                st["fwd_cli"] = None
+                st["fwd_dialogs"] = []
+                st["fwd_dialog_entities"] = {}
+                for fn_s in (FWD_SESSION_PATH, FWD_SESSION_PATH + ".session"):
+                    if os.path.exists(fn_s):
+                        try: os.remove(fn_s)
+                        except Exception: pass
+                fwd_acc_badge.value = "⚠️ اکانت فوروارد خارج شد؛ شماره جدید وارد کنید"
+                fwd_acc_badge.color = "#F59E0B"
+                fl_lbl.value, fbtn.bgcolor = "🚀 شروع فوروارد خودکار", RED_PRIMARY
+                draw_fwd_chats()
+                set_fs("🚪 از اکانت فوروارد خارج شدید.", "#F59E0B")
+                safe_up()
+
+            async def _fetch_fwd_account_dialogs(limit: int = 150):
+                fcli = await _get_customer_fwd_client()
+                if not await fcli.is_user_authorized():
+                    raise RuntimeError("اکانت فوروارد لاگین نیست؛ ابتدا با شماره و کد تایید وارد شوید.")
+                items = []
+                ents = {}
+                async for d in fcli.iter_dialogs(limit=limit):
+                    ent = getattr(d, "entity", None)
+                    cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
+                    if cid is None:
+                        continue
+                    cid_s = str(cid)
+                    title = getattr(d, "name", None) or getattr(d, "title", None) or getattr(ent, "title", None) or getattr(ent, "first_name", None) or cid_s
+                    iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                    if iu is True or cid_s.startswith("u0") or (cid_s.lstrip("-").isdigit() and int(cid_s) > 0 and not ig and not ic):
+                        kind = "pv"
+                    elif cid_s.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig):
+                        kind = "channel"
+                    else:
+                        kind = "group"
+                    items.append({"id": cid_s, "title": str(title), "kind": kind})
+                    ents[cid_s] = {"entity": ent, "input": getattr(d, "input_entity", None) or ent or cid}
+                st["fwd_dialogs"] = items
+                st["fwd_dialog_entities"] = ents
+                return items
+
             def draw_fwd_chats():
                 fwd_chats_col.controls.clear()
                 flt = st.get("fwd_filter", "all")
-                main_items = st.get("dialogs", [])
-                if not main_items:
-                    msg = "⏳ در حال دریافت چت‌های اکانت اصلی..." if st.get("dialogs_loading") else "روی «🔄 دریافت از اکانت اصلی» بزنید."
+                use_main = st.get("fwd_src_source", "fwd") == "main"
+                source_list = st.get("dialogs", []) if use_main else st.get("fwd_dialogs", [])
+                if not source_list:
+                    msg = "روی «🔄 دریافت چت‌ها» بزنید تا لیست چنل‌ها و گپ‌ها بارگذاری شود."
                     fwd_chats_col.controls.append(ft.Text(msg, size=11, color=TEXT_MUTED))
                     return
 
@@ -2411,9 +2602,9 @@ async def main(page: ft.Page):
                         return k in ("pv", "user")
                     return k == flt
 
-                items = [x for x in main_items if _match_flt(x.get("kind", "group"))]
+                items = [x for x in source_list if _match_flt(x.get("kind", "group"))]
                 if not items:
-                    fwd_chats_col.controls.append(ft.Text("موردی در این دسته در اکانت اصلی یافت نشد.", size=11, color=TEXT_MUTED))
+                    fwd_chats_col.controls.append(ft.Text("موردی در این دسته یافت نشد.", size=11, color=TEXT_MUTED))
                     return
                 icons = {"channel": "📢", "group": "👥", "pv": "👤", "user": "👤"}
                 for it in items[:50]:
@@ -2436,7 +2627,7 @@ async def main(page: ft.Page):
                 fwd_msgs_col.controls.clear()
                 msgs = st.get("fwd_src_msgs", [])
                 if not msgs:
-                    fwd_msgs_col.controls.append(ft.Text("روی یک چنل، گپ یا پی‌وی از اکانت اصلی بزنید تا پیام‌هایش نمایش داده شود.", size=11, color=TEXT_MUTED))
+                    fwd_msgs_col.controls.append(ft.Text("روی یک چنل، گپ یا پی‌وی بزنید تا پیام‌هایش نمایش داده شود.", size=11, color=TEXT_MUTED))
                     return
                 cur_mid = str(user_fwd_cfg.get("src_msg_id", ""))
                 cur_cid = str(user_fwd_cfg.get("src_chat_id", ""))
@@ -2456,6 +2647,12 @@ async def main(page: ft.Page):
                         ]),
                     ))
 
+            async def _switch_fwd_src_acc(e, src_mode: str):
+                st["fwd_src_source"] = src_mode
+                user_fwd_cfg["src_source"] = src_mode
+                save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                await _load_fwd_dialogs()
+
             async def _set_fwd_flt(e, flt_val: str):
                 st["fwd_filter"] = flt_val
                 draw_fwd_chats()
@@ -2463,14 +2660,20 @@ async def main(page: ft.Page):
 
             async def _load_fwd_dialogs(e=None):
                 rel_fwd_b.disabled = True
-                set_fs("⏳ در حال دریافت چنل‌ها، گپ‌ها و پی‌وی‌های اکانت اصلی...", "#F59E0B")
+                use_main = st.get("fwd_src_source", "fwd") == "main"
+                set_fs("⏳ در حال دریافت لیست چت‌ها...", "#F59E0B")
                 safe_up()
                 try:
-                    await asyncio.wait_for(fetch_dialogs(120), timeout=15.0)
+                    if use_main:
+                        await asyncio.wait_for(fetch_dialogs(120), timeout=15.0)
+                        cnt = len(st.get("dialogs", []))
+                    else:
+                        items = await asyncio.wait_for(_fetch_fwd_account_dialogs(150), timeout=15.0)
+                        cnt = len(items)
                     draw_fwd_chats()
-                    set_fs(f"✅ {len(st.get('dialogs', []))} چنل، گپ و پی‌وی از اکانت اصلی دریافت شد.", "#10B981")
-                except Exception:
-                    set_fs("⚠️ زمان دریافت طولانی شد؛ دوباره امتحان کنید.", "#F59E0B")
+                    set_fs(f"✅ {cnt} چنل، گپ و پی‌وی دریافت شد.", "#10B981")
+                except Exception as ex:
+                    set_fs(f"⚠️ {ex}", "#F59E0B")
                 finally:
                     rel_fwd_b.disabled = False
                     safe_up()
@@ -2478,21 +2681,24 @@ async def main(page: ft.Page):
             async def _pick_fwd_chat(e, chat_item: dict):
                 cid_str = str(chat_item["id"])
                 title = chat_item["title"]
-                kind = chat_item.get("kind", "group")
                 st["fwd_src_id"] = cid_str
                 st["fwd_src_title"] = title
-                st["fwd_src_kind"] = kind
                 draw_fwd_chats()
                 set_fs(f"⏳ در حال دریافت پیام‌های اخیر «{title}»...", "#F59E0B")
                 safe_up()
 
                 parsed_msgs = []
                 try:
-                    main_cli = get_client()
-                    await ensure_online(main_cli, False)
-                    info = st["dialog_entities"].get(cid_str, {})
-                    p_main = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
-                    raw_msgs = await to_list(main_cli.get_messages(p_main, limit=20), timeout=6.0)
+                    use_main = st.get("fwd_src_source", "fwd") == "main"
+                    if use_main:
+                        active_cli = get_client()
+                        await ensure_online(active_cli, False)
+                        info = st["dialog_entities"].get(cid_str, {})
+                    else:
+                        active_cli = await _get_customer_fwd_client()
+                        info = st["fwd_dialog_entities"].get(cid_str, {})
+                    p_target = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
+                    raw_msgs = await to_list(active_cli.get_messages(p_target, limit=20), timeout=8.0)
                     for m in raw_msgs[:20]:
                         mid = getattr(m, "id", None) if not isinstance(m, dict) else m.get("id")
                         if mid is None:
@@ -2518,9 +2724,9 @@ async def main(page: ft.Page):
 
             async def _pick_fwd_msg(e, msg_item: dict):
                 user_fwd_cfg.update({
+                    "src_source": st.get("fwd_src_source", "fwd"),
                     "src_chat_id": str(st.get("fwd_src_id", "")),
                     "src_chat_title": str(st.get("fwd_src_title", "")),
-                    "src_chat_kind": str(st.get("fwd_src_kind", "channel")),
                     "src_msg_id": msg_item["id"],
                     "src_msg_preview": msg_item["preview"],
                 })
@@ -2531,61 +2737,145 @@ async def main(page: ft.Page):
                 set_fs("✅ پیام انتخاب شد! روی «🚀 شروع فوروارد خودکار» بزنید.", "#10B981")
                 safe_up()
 
-            async def _tog_fwd(e):
-                fbtn.disabled = True
-                up_ctrl(fbtn)
-                try:
-                    main_cli = get_client()
-                    await ensure_online(main_cli, False)
-
-                    if st["fwd_running"]:
-                        set_fs("⏳ در حال توقف فوروارد خودکار...", "#F59E0B")
-                        await _send_bg_cmd(main_cli, text_cmd="V3X_AUTOFWD_STOP")
-                        st["fwd_running"] = False
-                        user_fwd_cfg["server_active"] = False
-                        save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
-                        fl_lbl.value, fbtn.bgcolor = "🚀 شروع فوروارد خودکار", RED_PRIMARY
-                        set_fs("⛔ فوروارد خودکار متوقف شد.", "#F59E0B")
-                        return
-
-                    src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
-                    src_mid = user_fwd_cfg.get("src_msg_id")
-                    if not src_cid or src_mid is None:
-                        set_fs("❌ ابتدا یک چنل، گپ یا پی‌وی و سپس یک پیام از اکانت اصلی انتخاب کنید!", RED_NEON)
-                        return
-
+            async def _customer_autofwd_worker():
+                cycle = 0
+                while st.get("fwd_running"):
                     try:
-                        mins = max(1, int((fwd_min_in.value or "5").strip()))
-                    except ValueError:
-                        mins = 5
+                        fcli = await _get_customer_fwd_client()
+                        if not await fcli.is_user_authorized():
+                            st["fwd_running"] = False
+                            user_fwd_cfg["running"] = False
+                            save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                            set_fs("❌ نشست اکانت فوروارد منقضی شد؛ دوباره وارد شوید.", RED_NEON)
+                            break
 
-                    set_fs("⏳ در حال فعال‌سازی فوروارد خودکار...", "#F59E0B")
-                    info = st["dialog_entities"].get(src_cid, {})
-                    src_peer_main = info.get("input") or info.get("entity") or (int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid)
-                    mid_i = int(src_mid) if str(src_mid).isdigit() else src_mid
+                        src_mode = user_fwd_cfg.get("src_source", "fwd")
+                        src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
+                        src_mid = int(user_fwd_cfg.get("src_msg_id"))
 
-                    ok1 = await _send_bg_cmd(main_cli, forward_from=src_peer_main, forward_mid=mid_i)
-                    await asyncio.sleep(0.4)
-                    ok2 = await _send_bg_cmd(main_cli, text_cmd=f"V3X_AUTOFWD_START|min={mins}")
+                        msg_obj = None
+                        src_peer_for_fwd = None
+                        if src_mode == "fwd":
+                            info = st["fwd_dialog_entities"].get(src_cid, {})
+                            src_peer_for_fwd = info.get("input") or info.get("entity") or (int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid)
+                            m_res = await to_list(fcli.get_messages(src_peer_for_fwd, ids=[src_mid]), timeout=8.0)
+                            msg_obj = m_res[0] if m_res else None
+                        else:
+                            try:
+                                m_res = await to_list(fcli.get_messages(int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid, ids=[src_mid]), timeout=6.0)
+                                msg_obj = m_res[0] if m_res else None
+                                src_peer_for_fwd = int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid
+                            except Exception:
+                                msg_obj = None
+                            if msg_obj is None:
+                                m_cli = get_client()
+                                await ensure_online(m_cli, False)
+                                me_f = await asyncio.wait_for(fcli.get_me(), timeout=6.0)
+                                f_uid = getattr(me_f, "id", None)
+                                m_info = st["dialog_entities"].get(src_cid, {})
+                                m_src_p = m_info.get("input") or m_info.get("entity") or (int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid)
+                                if f_uid:
+                                    try:
+                                        await asyncio.wait_for(m_cli.forward_messages(f_uid, src_mid, m_src_p), timeout=8.0)
+                                    except Exception:
+                                        orig_l = await to_list(m_cli.get_messages(m_src_p, ids=[src_mid]), timeout=6.0)
+                                        if orig_l and orig_l[0] is not None:
+                                            await asyncio.wait_for(m_cli.send_message(f_uid, orig_l[0]), timeout=8.0)
+                                    saved_l = await to_list(fcli.get_messages("me", limit=2), timeout=6.0)
+                                    if saved_l:
+                                        msg_obj = saved_l[0]
+                                        src_peer_for_fwd = "me"
+                                        user_fwd_cfg.update({"src_source": "fwd", "src_chat_id": "me", "src_msg_id": getattr(msg_obj, "id", src_mid)})
+                                        save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
 
-                    if not (ok1 and ok2):
-                        set_fs("❌ ارسال دستور ناموفق بود؛ اتصال اینترنت را چک کنید و دوباره بزنید.", RED_NEON)
-                        return
+                        target_groups = []
+                        async for d in fcli.iter_dialogs(limit=150):
+                            ent = getattr(d, "entity", None)
+                            cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
+                            if cid is None:
+                                continue
+                            cs = str(cid)
+                            iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                            is_pv = iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)
+                            is_ch = cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig)
+                            if not is_pv and not is_ch:
+                                target_groups.append(getattr(d, "input_entity", None) or ent or cid)
 
-                    st["fwd_running"] = True
-                    user_fwd_cfg["interval_min"] = str(mins)
-                    user_fwd_cfg["server_active"] = True
+                        sent_ok = 0
+                        for g_peer in target_groups:
+                            if not st.get("fwd_running"):
+                                break
+                            try:
+                                if msg_obj is not None:
+                                    await asyncio.wait_for(fcli.forward_messages(g_peer, msg_obj), timeout=7.0)
+                                else:
+                                    await asyncio.wait_for(fcli.forward_messages(g_peer, src_mid, src_peer_for_fwd), timeout=7.0)
+                                sent_ok += 1
+                            except Exception as ex_g:
+                                w_m = re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", str(ex_g).lower())
+                                if w_m:
+                                    await asyncio.sleep(min(int(w_m.group(1)) + 1, 20))
+                            await asyncio.sleep(0.45)
+
+                        cycle += 1
+                        set_fs(f"✅ دور {cycle}: پیام با اکانت اختصاصی شما در {sent_ok}/{len(target_groups)} گپ فوروارد شد.", "#10B981")
+                    except Exception as ex_loop:
+                        set_fs(f"⚠️ تلاش مجدد فوروارد: {ex_loop}", "#F59E0B")
+
+                    mins_wait = max(1, int((user_fwd_cfg.get("interval_min") or "5").strip()))
+                    for _ in range(mins_wait * 60):
+                        if not st.get("fwd_running"):
+                            break
+                        await asyncio.sleep(1.0)
+
+            async def _tog_fwd(e):
+                if st["fwd_running"]:
+                    st["fwd_running"] = False
+                    user_fwd_cfg["running"] = False
                     save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
-                    fl_lbl.value, fbtn.bgcolor = "⛔ توقف فوروارد خودکار", RED_DARK
-                    set_fs(f"✅ فوروارد خودکار (هر {mins} دقیقه) فعال شد؛ حتی با بسته بودن برنامه اجرا می‌شود!", "#10B981")
-                    log(f"🔄 فوروارد خودکار فعال شد (هر {mins} دقیقه) ✅", "#10B981")
-                except Exception as ex:
-                    set_fs(f"❌ خطا: {ex}", RED_NEON)
-                finally:
-                    fbtn.disabled = False
-                    up_ctrl(fbtn)
+                    fl_lbl.value, fbtn.bgcolor = "🚀 شروع فوروارد خودکار", RED_PRIMARY
+                    set_fs("⛔ فوروارد خودکار متوقف شد.", "#F59E0B")
+                    safe_up()
+                    return
 
-            rel_fwd_b, _ = make_btn("🔄 دریافت از اکانت اصلی", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
+                if not user_fwd_cfg.get("fwd_logged_in"):
+                    set_fs("❌ ابتدا شماره و کد تایید اکانت فوروارد اختصاصی خود را در کادر بالا وارد کنید!", RED_NEON)
+                    safe_up()
+                    return
+
+                src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
+                src_mid = user_fwd_cfg.get("src_msg_id")
+                if not src_cid or src_mid is None:
+                    set_fs("❌ ابتدا یک چنل، گپ یا پی‌وی و سپس پیام مورد نظر را انتخاب کنید!", RED_NEON)
+                    safe_up()
+                    return
+
+                try:
+                    mins = max(1, int((fwd_min_in.value or "5").strip()))
+                except ValueError:
+                    mins = 5
+
+                st["fwd_running"] = True
+                user_fwd_cfg["interval_min"] = str(mins)
+                user_fwd_cfg["running"] = True
+                save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                fl_lbl.value, fbtn.bgcolor = "⛔ توقف فوروارد خودکار", RED_DARK
+                set_fs(f"🚀 فوروارد خودکار با اکانت اختصاصی شما شروع شد (هر {mins} دقیقه)...", "#10B981")
+                safe_up()
+                asyncio.create_task(_customer_autofwd_worker())
+
+            if st.get("fwd_running") and user_fwd_cfg.get("fwd_logged_in") and not st.get("_fwd_autoresumed"):
+                st["_fwd_autoresumed"] = True
+                asyncio.create_task(_customer_autofwd_worker())
+
+            send_code_b, _ = make_btn("📩 ارسال کد ورود", _send_fwd_login_code, bgcolor=RED_DARK, height=38, expand=True)
+            verify_code_b, _ = make_btn("🔓 تایید و اتصال", _verify_fwd_login_code, bgcolor="#059669", height=38, expand=True)
+            logout_fwd_b, _ = make_btn("🚪 خروج اکانت فوروارد", _logout_fwd_account, color=RED_NEON, kind="text")
+
+            src_fwd_acc_b, _ = make_btn("📱 چت‌های اکانت فوروارد", bind_async(_switch_fwd_src_acc, "fwd"), bgcolor=BG_INPUT, height=34, expand=True)
+            src_main_acc_b, _ = make_btn("👤 چت‌های اکانت اصلی", bind_async(_switch_fwd_src_acc, "main"), bgcolor=BG_INPUT, height=34, expand=True)
+            rel_fwd_b, _ = make_btn("🔄 دریافت چت‌ها", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
+
             flt_all_b, _ = make_btn("همه", bind_async(_set_fwd_flt, "all"), bgcolor=BG_INPUT, height=32, expand=True)
             flt_ch_b, _ = make_btn("📢 کانال", bind_async(_set_fwd_flt, "channel"), bgcolor=BG_INPUT, height=32, expand=True)
             flt_gr_b, _ = make_btn("👥 گپ", bind_async(_set_fwd_flt, "group"), bgcolor=BG_INPUT, height=32, expand=True)
@@ -2602,22 +2892,29 @@ async def main(page: ft.Page):
             )
             return ft.Column(spacing=8, controls=[
                 ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#10B981"),
+                    content=ft.Column(spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("👤 اکانت اختصاصی فوروارد شما", size=14, weight=ft.FontWeight.BOLD, color="#10B981"),
+                            logout_fwd_b,
+                        ]),
+                        fwd_acc_badge,
+                        fwd_phone_in,
+                        fwd_code_in,
+                        ft.Row(spacing=6, controls=[send_code_b, verify_code_b]),
+                    ]),
+                ),
+                ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
                         ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("👑 فوروارد خودکار پیام (هوشمند و دائمی)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            ft.Text("👑 انتخاب پیام و شروع فوروارد خودکار", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                             rel_fwd_b,
                         ]),
-                        ft.Container(
-                            padding=ft.Padding.symmetric(horizontal=10, vertical=6),
-                            border_radius=ft.BorderRadius.all(10),
-                            bgcolor="#0C1F1A",
-                            border=ft.Border.all(1.2, "#10B981"),
-                            content=ft.Text("🔒 سیستم فوروارد خودکار: متصل و آماده", size=12, weight=ft.FontWeight.BOLD, color="#10B981"),
-                        ),
+                        ft.Row(spacing=6, controls=[src_fwd_acc_b, src_main_acc_b]),
                         ft.Row(spacing=4, controls=[flt_all_b, flt_ch_b, flt_gr_b, flt_pv_b]),
                         fwd_chats_col,
-                        ft.Text("📩 پیام‌های اخیر اکانت اصلی شما (روی پیام بزنید):", size=12, color=TEXT_MUTED),
+                        ft.Text("📩 پیام‌های اخیر (روی پیام دلخواه بزنید):", size=12, color=TEXT_MUTED),
                         fwd_msgs_col,
                         sel_fwd_lbl,
                         fwd_min_in,
