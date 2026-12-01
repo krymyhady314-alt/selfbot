@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.1.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.2.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -1419,6 +1419,8 @@ async def main(page: ft.Page):
         # ==========================================
         # تب ۵: بات مدیریت گپ (۱۰۰٪ خودکار با اکانت از پیش ثبت‌شده + عضویت و ادمین با تگ bot)
         # ==========================================
+        # تب ۵: بات مدیریت گپ (۱۰۰٪ خودکار + عضویت در گپ خصوصی + ادمین با تگ bot)
+        # ==========================================
         def build_group_bot():
             import base64 as _b64
             from splusthon import SoroushClient as _SClient
@@ -1571,7 +1573,7 @@ async def main(page: ft.Page):
                         pass
                     st.update({"gbot_setup_client": None, "gbot_setup_otp": False, "gbot_setup_2fa": False})
                     gb_setup_box.visible = False
-                    gb_locked_lbl.value = f"🔒 اکانت بات گپ: {b_title} — متصل و آماده (خودکار)"
+                    gb_locked_lbl.value = f"🔒 اکانت بات گپ: {b_title} — متصل و آماده"
                     gb_stat.value, gb_stat.color = "✅ اکانت بات گپ تغییر یافت و ثبت شد.", "#10B981"
                 except Exception as ex:
                     if "password" in str(ex).lower() or "2fa" in str(ex).lower():
@@ -1626,7 +1628,7 @@ async def main(page: ft.Page):
 
             gb_col = ft.Column(spacing=5, height=145, scroll=ft.ScrollMode.AUTO)
             gb_link_in = ft.TextField(
-                label="لینک دعوت گپ خصوصی (خودکار دریافت می‌شود)",
+                label="لینک دعوت گپ خصوصی (خودکار از اکانت اصلی دریافت می‌شود)",
                 value=st.get("gbot_invite_link", ""),
                 hint_text="https://splus.ir/joing/...",
                 text_align=ft.TextAlign.LEFT,
@@ -1652,7 +1654,7 @@ async def main(page: ft.Page):
 
                 target_dlg = None
                 target_norm = _norm_gid(raw_cid)
-                async for d in cli.iter_dialogs(limit=100):
+                async for d in cli.iter_dialogs(limit=120):
                     if _norm_gid(getattr(d, "id", "")) == target_norm:
                         target_dlg = d
                         break
@@ -2047,786 +2049,6 @@ async def main(page: ft.Page):
             ])
 
         # ==========================================
-        def build_group_bot():
-            gb_col = ft.Column(spacing=5, height=140, scroll=ft.ScrollMode.AUTO)
-            if not grp_bot_cfg.get("bot_id"):
-                grp_bot_cfg["bot_id"] = "@V3X_BOT"
-                save_json(GRP_BOT_FILE, grp_bot_cfg)
-
-            bot_id_in = ft.TextField(
-                label="آیدی یا شناسه اکانت بات مدیریت گپ",
-                value=grp_bot_cfg.get("bot_id", "@V3X_BOT"),
-                hint_text="@V3X_BOT",
-                text_align=ft.TextAlign.LEFT,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: (grp_bot_cfg.update({"bot_id": (e.control.value or "").strip()}), save_json(GRP_BOT_FILE, grp_bot_cfg)),
-            )
-            gb_link_in = ft.TextField(
-                label="لینک دعوت گپ (خودکار کپی می‌شود یا دستی وارد کنید)",
-                value=st.get("gbot_invite_link", ""),
-                hint_text="https://splus.ir/joinchat/...",
-                text_align=ft.TextAlign.LEFT,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: st.update({"gbot_invite_link": (e.control.value or "").strip()}),
-            )
-            sel_gb_lbl = ft.Text(
-                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
-                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
-            )
-            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
-            act_col = ft.Column(spacing=5)
-
-            async def _fetch_any_invite_link(cli, raw_cid: str, peers: list) -> str:
-                info = st["dialog_entities"].get(raw_cid, {})
-                for obj in [info.get("entity"), info.get("input")] + list(peers):
-                    if obj is None or isinstance(obj, (int, str)):
-                        continue
-                    for attr in ("invite_link", "link", "join_link"):
-                        val = getattr(obj, attr, None)
-                        if isinstance(val, str) and "http" in val:
-                            return val.strip()
-                    uname = getattr(obj, "username", None)
-                    if isinstance(uname, str) and uname.strip():
-                        return f"https://splus.ir/{uname.strip().lstrip('@')}"
-
-                helper_fn = globals().get("get_export_invite_link") or locals().get("get_export_invite_link")
-                if callable(helper_fn):
-                    try:
-                        res = await helper_fn(cli, peers)
-                        if res and "http" in str(res):
-                            return str(res).strip()
-                    except Exception:
-                        pass
-
-                mnames = [
-                    "export_chat_invite_link", "get_chat_invite_link",
-                    "create_chat_invite_link", "get_invite_link", "export_invite"
-                ]
-                for mn in dir(cli):
-                    if not mn.startswith("_") and ("invite" in mn.lower() or "link" in mn.lower()) and mn not in mnames:
-                        mnames.append(mn)
-
-                for p in peers[:3]:
-                    for mn in mnames:
-                        fn = getattr(cli, mn, None)
-                        if callable(fn):
-                            try:
-                                r = fn(p)
-                                if inspect.isawaitable(r):
-                                    r = await asyncio.wait_for(r, timeout=5.0)
-                                if isinstance(r, str) and "http" in r:
-                                    return r.strip()
-                                for attr in ("link", "invite_link", "url"):
-                                    v = getattr(r, attr, None) if not isinstance(r, dict) else r.get(attr)
-                                    if isinstance(v, str) and "http" in v:
-                                        return v.strip()
-                            except Exception:
-                                continue
-
-                for mp in ("splusthon.tl.functions.messages", "splusthon.functions.messages"):
-                    try:
-                        req = getattr(importlib.import_module(mp), "ExportChatInviteRequest", None)
-                        if req:
-                            for p in peers[:2]:
-                                try:
-                                    r = await asyncio.wait_for(cli(req(p)), timeout=5.0)
-                                    for attr in ("link", "invite_link"):
-                                        v = getattr(r, attr, None)
-                                        if isinstance(v, str) and "http" in v:
-                                            return v.strip()
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
-                return ""
-
-            def draw_gb_groups():
-                gb_col.controls.clear()
-                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
-                if not groups:
-                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
-                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
-                    return
-                for it in groups[:35]:
-                    cid, title = it["id"], it["title"]
-                    sel = st["gbot_target_id"] == cid
-                    gb_col.controls.append(ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
-                        border_radius=ft.BorderRadius.all(8),
-                        ink=True,
-                        bgcolor="#0C1F1A" if sel else BG_INPUT,
-                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
-                        on_click=bind_async(_pick_gb_grp, cid, title),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
-                        ]),
-                    ))
-
-            async def _pick_gb_grp(e, cid: str, title: str):
-                st.update({"gbot_target_id": cid, "gbot_target_title": title})
-                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
-                draw_gb_groups()
-                safe_up()
-                try:
-                    cli = get_client()
-                    await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
-                    lk = await _fetch_any_invite_link(cli, cid, peers)
-                    if lk:
-                        st["gbot_invite_link"] = lk
-                        gb_link_in.value = lk
-                        try:
-                            page.set_clipboard(lk)
-                        except Exception:
-                            pass
-                        gb_stat.value, gb_stat.color = f"🔗 لینک گپ کپی شد: {lk}", "#10B981"
-                        safe_up()
-                except Exception:
-                    pass
-
-            def draw_active_gb():
-                act_col.controls.clear()
-                ag = grp_bot_cfg.get("active_groups", [])
-                if not ag:
-                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
-                    return
-                for idx, item in enumerate(ag):
-                    rem_b, _ = make_btn("لغو", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
-                    act_col.controls.append(ft.Container(
-                        padding=ft.Padding.all(8),
-                        border_radius=ft.BorderRadius.all(8),
-                        bgcolor=BG_INPUT,
-                        border=ft.Border.all(1, "#10B981"),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Column(spacing=1, expand=True, controls=[
-                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
-                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
-                            ]),
-                            rem_b,
-                        ]),
-                    ))
-
-            async def _remove_gb_grp(e, idx: int):
-                ag = grp_bot_cfg.get("active_groups", [])
-                if 0 <= idx < len(ag):
-                    removed = ag.pop(idx)
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    safe_up()
-                    try:
-                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                        async with httpx.AsyncClient(timeout=10.0) as http:
-                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": removed.get("id")})
-                    except Exception:
-                        pass
-
-            async def _activate_group_bot(e):
-                cid = st["gbot_target_id"]
-                title = st["gbot_target_title"] or cid
-                if not cid:
-                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ انتخاب کنید!", RED_NEON; safe_up(); return
-
-                confirm_gb_btn.disabled = True
-                gb_stat.value, gb_stat.color = "⏳ در حال عضویت بات مدیریت در گپ...", "#F59E0B"
-                safe_up()
-                try:
-                    cli = get_client()
-                    await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
-                    inv_link = (gb_link_in.value or "").strip()
-                    if not inv_link or "http" not in inv_link:
-                        inv_link = await _fetch_any_invite_link(cli, cid, peers)
-                    if inv_link:
-                        st["gbot_invite_link"] = inv_link
-                        gb_link_in.value = inv_link
-                        try:
-                            page.set_clipboard(inv_link)
-                        except Exception:
-                            pass
-
-                    bot_uid = (bot_id_in.value or "@V3X_BOT").strip()
-                    if bot_uid:
-                        try:
-                            b_ent = await resolve_peer(cli, bot_uid)
-                            itc = getattr(cli, "invite_to_channel", None)
-                            acu = getattr(cli, "add_chat_user", None)
-                            if callable(itc):
-                                r = itc(peers[0], [b_ent])
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                            elif callable(acu):
-                                r = acu(peers[0], b_ent, 10)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                        except Exception:
-                            pass
-
-                    if not inv_link:
-                        gb_stat.value, gb_stat.color = "⚠️ لینک گپ خودکار دریافت نشد (احتمالاً ادمین نیستید)؛ لینک گپ را در کادر بالا پیست کنید و دوباره تایید بزنید.", "#F59E0B"
-                        confirm_gb_btn.disabled = False
-                        safe_up()
-                        return
-
-                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                    exp_str = "مطابق اعتبار لایسنس"
-                    async with httpx.AsyncClient(timeout=12.0) as http:
-                        resp = await http.post(
-                            f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
-                            json={
-                                "key": lic_k,
-                                "hwid": did,
-                                "group_id": cid,
-                                "group_title": title,
-                                "invite_link": inv_link,
-                                "bot_id": bot_uid,
-                            },
-                        )
-                        data = resp.json()
-                        if not data.get("ok"):
-                            gb_stat.value, gb_stat.color = f"❌ {data.get('error', 'خطا در ثبت گپ')}", RED_NEON
-                            confirm_gb_btn.disabled = False
-                            safe_up()
-                            return
-                        if data.get("expires_at"):
-                            exp_str = str(data["expires_at"])[:16].replace("T", " ")
-
-                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
-                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
-                    grp_bot_cfg["active_groups"] = ag
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    done_msg = f"✅ بات مدیریت گپ در «{title}» عضو شد! بات رو ادمین کنید و لذت ببرید 🎉"
-                    gb_stat.value, gb_stat.color = done_msg, "#10B981"
-                    log(f"🛡️ {done_msg}", "#10B981")
-                except Exception as ex:
-                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
-                finally:
-                    confirm_gb_btn.disabled = False
-                    safe_up()
-
-            async def _rel_gb(e):
-                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"; safe_up()
-                await fetch_dialogs(120)
-                draw_gb_groups()
-                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها به‌روز شد.", "#10B981"
-                safe_up()
-
-            confirm_gb_btn, _ = make_btn("✅ تایید و عضویت بات در گپ", _activate_group_bot, bgcolor=RED_PRIMARY, height=44)
-            rel_gb_btn, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, bgcolor=RED_DARK, height=34)
-
-            draw_gb_groups()
-            draw_active_gb()
-            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
-
-            return ft.Column(spacing=8, controls=[
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
-                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
-                            rel_gb_btn,
-                        ]),
-                        bot_id_in,
-                        gb_link_in,
-                        sel_gb_lbl,
-                        gb_col,
-                        confirm_gb_btn,
-                        gb_stat,
-                    ]),
-                ),
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
-                    content=ft.Column(spacing=6, controls=[
-                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
-                        act_col,
-                    ]),
-                ),
-            ])
-        # ==========================================
-        def build_group_bot():
-            gb_col = ft.Column(spacing=5, height=140, scroll=ft.ScrollMode.AUTO)
-            if not grp_bot_cfg.get("bot_id"):
-                grp_bot_cfg["bot_id"] = "@V3X_BOT"
-                save_json(GRP_BOT_FILE, grp_bot_cfg)
-
-            bot_id_in = ft.TextField(
-                label="آیدی یا شناسه اکانت بات مدیریت گپ",
-                value=grp_bot_cfg.get("bot_id", "@V3X_BOT"),
-                hint_text="@V3X_BOT",
-                text_align=ft.TextAlign.LEFT,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: (grp_bot_cfg.update({"bot_id": (e.control.value or "").strip()}), save_json(GRP_BOT_FILE, grp_bot_cfg)),
-            )
-            gb_link_in = ft.TextField(
-                label="لینک دعوت گپ (خودکار کپی می‌شود یا دستی وارد کنید)",
-                value=st.get("gbot_invite_link", ""),
-                hint_text="https://splus.ir/joinchat/...",
-                text_align=ft.TextAlign.LEFT,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: st.update({"gbot_invite_link": (e.control.value or "").strip()}),
-            )
-            sel_gb_lbl = ft.Text(
-                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
-                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
-            )
-            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
-            act_col = ft.Column(spacing=5)
-
-            async def _fetch_any_invite_link(cli, raw_cid: str, peers: list) -> str:
-                info = st["dialog_entities"].get(raw_cid, {})
-                for obj in [info.get("entity"), info.get("input")] + list(peers):
-                    if obj is None or isinstance(obj, (int, str)):
-                        continue
-                    for attr in ("invite_link", "link", "join_link"):
-                        val = getattr(obj, attr, None)
-                        if isinstance(val, str) and "http" in val:
-                            return val.strip()
-                    uname = getattr(obj, "username", None)
-                    if isinstance(uname, str) and uname.strip():
-                        return f"https://splus.ir/{uname.strip().lstrip('@')}"
-
-                helper_fn = globals().get("get_export_invite_link") or locals().get("get_export_invite_link")
-                if callable(helper_fn):
-                    try:
-                        res = await helper_fn(cli, peers)
-                        if res and "http" in str(res):
-                            return str(res).strip()
-                    except Exception:
-                        pass
-
-                mnames = [
-                    "export_chat_invite_link", "get_chat_invite_link",
-                    "create_chat_invite_link", "get_invite_link", "export_invite"
-                ]
-                for mn in dir(cli):
-                    if not mn.startswith("_") and ("invite" in mn.lower() or "link" in mn.lower()) and mn not in mnames:
-                        mnames.append(mn)
-
-                for p in peers[:3]:
-                    for mn in mnames:
-                        fn = getattr(cli, mn, None)
-                        if callable(fn):
-                            try:
-                                r = fn(p)
-                                if inspect.isawaitable(r):
-                                    r = await asyncio.wait_for(r, timeout=5.0)
-                                if isinstance(r, str) and "http" in r:
-                                    return r.strip()
-                                for attr in ("link", "invite_link", "url"):
-                                    v = getattr(r, attr, None) if not isinstance(r, dict) else r.get(attr)
-                                    if isinstance(v, str) and "http" in v:
-                                        return v.strip()
-                            except Exception:
-                                continue
-
-                for mp in ("splusthon.tl.functions.messages", "splusthon.functions.messages"):
-                    try:
-                        req = getattr(importlib.import_module(mp), "ExportChatInviteRequest", None)
-                        if req:
-                            for p in peers[:2]:
-                                try:
-                                    r = await asyncio.wait_for(cli(req(p)), timeout=5.0)
-                                    for attr in ("link", "invite_link"):
-                                        v = getattr(r, attr, None)
-                                        if isinstance(v, str) and "http" in v:
-                                            return v.strip()
-                                except Exception:
-                                    pass
-                    except Exception:
-                        pass
-                return ""
-
-            def draw_gb_groups():
-                gb_col.controls.clear()
-                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
-                if not groups:
-                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
-                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
-                    return
-                for it in groups[:35]:
-                    cid, title = it["id"], it["title"]
-                    sel = st["gbot_target_id"] == cid
-                    gb_col.controls.append(ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
-                        border_radius=ft.BorderRadius.all(8),
-                        ink=True,
-                        bgcolor="#0C1F1A" if sel else BG_INPUT,
-                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
-                        on_click=bind_async(_pick_gb_grp, cid, title),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
-                        ]),
-                    ))
-
-            async def _pick_gb_grp(e, cid: str, title: str):
-                st.update({"gbot_target_id": cid, "gbot_target_title": title})
-                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
-                draw_gb_groups()
-                safe_up()
-                try:
-                    cli = get_client()
-                    await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
-                    lk = await _fetch_any_invite_link(cli, cid, peers)
-                    if lk:
-                        st["gbot_invite_link"] = lk
-                        gb_link_in.value = lk
-                        try:
-                            page.set_clipboard(lk)
-                        except Exception:
-                            pass
-                        gb_stat.value, gb_stat.color = f"🔗 لینک گپ کپی شد: {lk}", "#10B981"
-                        safe_up()
-                except Exception:
-                    pass
-
-            def draw_active_gb():
-                act_col.controls.clear()
-                ag = grp_bot_cfg.get("active_groups", [])
-                if not ag:
-                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
-                    return
-                for idx, item in enumerate(ag):
-                    rem_b, _ = make_btn("لغو", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
-                    act_col.controls.append(ft.Container(
-                        padding=ft.Padding.all(8),
-                        border_radius=ft.BorderRadius.all(8),
-                        bgcolor=BG_INPUT,
-                        border=ft.Border.all(1, "#10B981"),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Column(spacing=1, expand=True, controls=[
-                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
-                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
-                            ]),
-                            rem_b,
-                        ]),
-                    ))
-
-            async def _remove_gb_grp(e, idx: int):
-                ag = grp_bot_cfg.get("active_groups", [])
-                if 0 <= idx < len(ag):
-                    removed = ag.pop(idx)
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    safe_up()
-                    try:
-                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                        async with httpx.AsyncClient(timeout=10.0) as http:
-                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": removed.get("id")})
-                    except Exception:
-                        pass
-
-            async def _activate_group_bot(e):
-                cid = st["gbot_target_id"]
-                title = st["gbot_target_title"] or cid
-                if not cid:
-                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ انتخاب کنید!", RED_NEON; safe_up(); return
-
-                confirm_gb_btn.disabled = True
-                gb_stat.value, gb_stat.color = "⏳ در حال کپی لینک گپ و ارسال به بات...", "#F59E0B"
-                safe_up()
-                try:
-                    cli = get_client()
-                    await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
-                    inv_link = (gb_link_in.value or "").strip()
-                    if not inv_link or "http" not in inv_link:
-                        inv_link = await _fetch_any_invite_link(cli, cid, peers)
-                    if inv_link:
-                        st["gbot_invite_link"] = inv_link
-                        gb_link_in.value = inv_link
-                        try:
-                            page.set_clipboard(inv_link)
-                        except Exception:
-                            pass
-
-                    bot_uid = (bot_id_in.value or "@V3X_BOT").strip()
-                    if bot_uid:
-                        try:
-                            b_ent = await resolve_peer(cli, bot_uid)
-                            itc = getattr(cli, "invite_to_channel", None)
-                            acu = getattr(cli, "add_chat_user", None)
-                            if callable(itc):
-                                r = itc(peers[0], [b_ent])
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                            elif callable(acu):
-                                r = acu(peers[0], b_ent, 10)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                        except Exception:
-                            pass
-
-                    if not inv_link:
-                        gb_stat.value, gb_stat.color = "⚠️ لینک گپ خودکار دریافت نشد (احتمالاً ادمین نیستید)؛ لینک گپ را در کادر بالا پیست کنید و دوباره تایید بزنید.", "#F59E0B"
-                        confirm_gb_btn.disabled = False
-                        safe_up()
-                        return
-
-                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                    exp_str = "مطابق اعتبار لایسنس"
-                    async with httpx.AsyncClient(timeout=12.0) as http:
-                        resp = await http.post(
-                            f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
-                            json={
-                                "key": lic_k,
-                                "hwid": did,
-                                "group_id": cid,
-                                "group_title": title,
-                                "invite_link": inv_link,
-                                "bot_id": bot_uid,
-                            },
-                        )
-                        data = resp.json()
-                        if not data.get("ok"):
-                            gb_stat.value, gb_stat.color = f"❌ {data.get('error', 'خطا در ثبت گپ')}", RED_NEON
-                            confirm_gb_btn.disabled = False
-                            safe_up()
-                            return
-                        if data.get("expires_at"):
-                            exp_str = str(data["expires_at"])[:16].replace("T", " ")
-
-                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
-                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
-                    grp_bot_cfg["active_groups"] = ag
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    gb_stat.value, gb_stat.color = f"✅ لینک کپی و به بات ارسال شد! بات ظرف ۱۵ ثانیه در «{title}» عضو می‌شود.", "#10B981"
-                    log(f"🛡️ بات مدیریت گپ برای «{title}» فعال شد ✅", "#10B981")
-                except Exception as ex:
-                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
-                finally:
-                    confirm_gb_btn.disabled = False
-                    safe_up()
-
-            async def _rel_gb(e):
-                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"; safe_up()
-                await fetch_dialogs(120)
-                draw_gb_groups()
-                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها به‌روز شد.", "#10B981"
-                safe_up()
-
-            confirm_gb_btn, _ = make_btn("✅ تایید و عضویت بات در گپ", _activate_group_bot, bgcolor=RED_PRIMARY, height=44)
-            rel_gb_btn, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, bgcolor=RED_DARK, height=34)
-
-            draw_gb_groups()
-            draw_active_gb()
-            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
-
-            return ft.Column(spacing=8, controls=[
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
-                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
-                            rel_gb_btn,
-                        ]),
-                        bot_id_in,
-                        gb_link_in,
-                        sel_gb_lbl,
-                        gb_col,
-                        confirm_gb_btn,
-                        gb_stat,
-                    ]),
-                ),
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
-                    content=ft.Column(spacing=6, controls=[
-                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
-                        act_col,
-                    ]),
-                ),
-            ])
-        # ==========================================
-        def build_group_bot():
-            gb_col = ft.Column(spacing=5, height=145, scroll=ft.ScrollMode.AUTO)
-            bot_id_in = ft.TextField(
-                label="آیدی یا شناسه اکانت بات مدیریت گپ",
-                value=grp_bot_cfg.get("bot_id", ""),
-                hint_text="@MyGroupBot یا شناسه عددی بات",
-                text_align=ft.TextAlign.LEFT,
-                bgcolor=BG_INPUT,
-                border_color=BORDER_CRIMSON,
-                on_change=lambda e: (grp_bot_cfg.update({"bot_id": (e.control.value or "").strip()}), save_json(GRP_BOT_FILE, grp_bot_cfg)),
-            )
-            sel_gb_lbl = ft.Text(
-                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
-                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
-            )
-            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
-            act_col = ft.Column(spacing=5)
-
-            def draw_gb_groups():
-                gb_col.controls.clear()
-                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
-                if not groups:
-                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
-                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
-                    return
-                for it in groups[:35]:
-                    cid, title = it["id"], it["title"]
-                    sel = st["gbot_target_id"] == cid
-                    gb_col.controls.append(ft.Container(
-                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
-                        border_radius=ft.BorderRadius.all(8),
-                        ink=True,
-                        bgcolor="#0C1F1A" if sel else BG_INPUT,
-                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
-                        on_click=bind_async(_pick_gb_grp, cid, title),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
-                        ]),
-                    ))
-
-            async def _pick_gb_grp(e, cid: str, title: str):
-                st.update({"gbot_target_id": cid, "gbot_target_title": title})
-                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
-                draw_gb_groups()
-                safe_up()
-
-            def draw_active_gb():
-                act_col.controls.clear()
-                ag = grp_bot_cfg.get("active_groups", [])
-                if not ag:
-                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
-                    return
-                for idx, item in enumerate(ag):
-                    rem_b, _ = make_btn("لغو", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
-                    act_col.controls.append(ft.Container(
-                        padding=ft.Padding.all(8),
-                        border_radius=ft.BorderRadius.all(8),
-                        bgcolor=BG_INPUT,
-                        border=ft.Border.all(1, "#10B981"),
-                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Column(spacing=1, expand=True, controls=[
-                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
-                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
-                            ]),
-                            rem_b,
-                        ]),
-                    ))
-
-            async def _remove_gb_grp(e, idx: int):
-                ag = grp_bot_cfg.get("active_groups", [])
-                if 0 <= idx < len(ag):
-                    removed = ag.pop(idx)
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    safe_up()
-                    try:
-                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                        async with httpx.AsyncClient(timeout=10.0) as http:
-                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": removed.get("id")})
-                    except Exception:
-                        pass
-
-            async def _activate_group_bot(e):
-                cid = st["gbot_target_id"]
-                title = st["gbot_target_title"] or cid
-                if not cid:
-                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ انتخاب کنید!", RED_NEON; safe_up(); return
-
-                confirm_gb_btn.disabled = True
-                gb_stat.value, gb_stat.color = "⏳ در حال ارسال دستور عضویت بات مدیریت گپ...", "#F59E0B"
-                safe_up()
-                try:
-                    await ensure_online(c, False)
-                    peers = await get_peer_candidates(c, cid)
-                    inv_link = await get_export_invite_link(c, peers)
-
-                    bot_uid = (bot_id_in.value or "").strip()
-                    if bot_uid:
-                        try:
-                            b_ent = await resolve_peer(c, bot_uid)
-                            itc = getattr(c, "invite_to_channel", None)
-                            acu = getattr(c, "add_chat_user", None)
-                            if callable(itc):
-                                r = itc(peers[0], [b_ent])
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                            elif callable(acu):
-                                r = acu(peers[0], b_ent, 10)
-                                if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=6.0)
-                        except Exception:
-                            pass
-
-                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
-                    exp_str = "مطابق اعتبار لایسنس"
-                    async with httpx.AsyncClient(timeout=12.0) as http:
-                        resp = await http.post(
-                            f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
-                            json={
-                                "key": lic_k,
-                                "hwid": did,
-                                "group_id": cid,
-                                "group_title": title,
-                                "invite_link": inv_link,
-                                "bot_id": bot_uid,
-                            },
-                        )
-                        data = resp.json()
-                        if not data.get("ok"):
-                            gb_stat.value, gb_stat.color = f"❌ {data.get('error', 'خطا در ثبت گپ')}", RED_NEON
-                            confirm_gb_btn.disabled = False
-                            safe_up()
-                            return
-                        if data.get("expires_at"):
-                            exp_str = str(data["expires_at"])[:16].replace("T", " ")
-
-                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
-                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
-                    grp_bot_cfg["active_groups"] = ag
-                    save_json(GRP_BOT_FILE, grp_bot_cfg)
-                    draw_active_gb()
-                    gb_stat.value, gb_stat.color = f"✅ تایید شد! بات مدیریت گپ در «{title}» عضو می‌شود و پس از پایان لایسنس لفت می‌دهد.", "#10B981"
-                    log(f"🛡️ بات مدیریت گپ برای «{title}» فعال شد ✅", "#10B981")
-                except Exception as ex:
-                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
-                finally:
-                    confirm_gb_btn.disabled = False
-                    safe_up()
-
-            async def _rel_gb(e):
-                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"; safe_up()
-                await fetch_dialogs(120)
-                draw_gb_groups()
-                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها بروزرسانی شد.", "#10B981"; safe_up()
-
-            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
-            rgb_b, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, height=36, expand=True)
-            confirm_gb_btn, _ = make_btn("✅ تایید و عضویت بات در گپ", _activate_group_bot, height=44)
-            draw_gb_groups()
-            draw_active_gb()
-
-            return ft.Column(spacing=8, controls=[
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
-                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار)", size=15, weight=ft.FontWeight.BOLD, color=RED_NEON),
-                            rgb_b,
-                        ]),
-                        bot_id_in,
-                        sel_gb_lbl,
-                        gb_col,
-                        confirm_gb_btn,
-                        gb_stat,
-                    ]),
-                ),
-                ft.Container(
-                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
-                    content=ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
-                        act_col,
-                    ]),
-                ),
-            ])
-
-        # ==========================================
-        # تب اختصاصی آلترا ۱: ریم کامل ممبرهای گپ
-        # ==========================================
         def build_kick_all():
             gid_in = ft.TextField(label="شناسه یا آیدی گپ انتخاب‌شده", value=st["kick_target_id"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: st.update({"kick_target_id": (e.control.value or "").strip(), "kick_has_perm": None, "kick_cached_cid": "", "kick_cached_members": []}))
             g_col = ft.Column(spacing=6, height=185, scroll=ft.ScrollMode.AUTO)
@@ -3052,6 +2274,8 @@ async def main(page: ft.Page):
         # ==========================================
         # تب اختصاصی آلترا ۲: فوروارد خودکار دائمی (متصل برای همیشه + انتخاب چنل/گپ/پی‌وی و پیام در هر گوشی)
         # ==========================================
+        # تب اختصاصی آلترا ۲: فوروارد خودکار (انتخاب چنل/گپ/پی‌وی و پیام از اکانت اصلی + ارسال با اکانت فوروارد)
+        # ==========================================
         def build_auto_forward():
             import base64 as _b64
             from splusthon import SoroushClient as _SClient
@@ -3059,14 +2283,16 @@ async def main(page: ft.Page):
             EMBEDDED_FWD_B64 = "U1FMaXRlIGZvcm1hdCAzABAAAQEAQCAgAAAAEAAAAAcAAAAAAAAAAAAAAAUAAAAEAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAC6Vyg0NUAAGCtoAD7IOfg1YC98NGwraAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAggIGBxclJQGDR3RhYmxldXBkYXRlX3N0YXRldXBkYXRlX3N0YXRlB0NSRUFURSBUQUJMRSB1cGRhdGVfc3RhdGUgKAogICAgICAgICAgICAgICAgICAgIGlkIGludGVnZXIgcHJpbWFyeSBrZXksCiAgICAgICAgICAgICAgICAgICAgcHRzIGludGVnZXIsCiAgICAgICAgICAgICAgICAgICAgcXRzIGludGVnZXIsCiAgICAgICAgICAgICAgICAgICAgZGF0ZSBpbnRlZ2VyLAogICAgICAgICAgICAgICAgICAgIHNlcSBpbnRlZ2VyCiAgICAgICAgICAgICAgICApgjkEBxchIQGEPXRhYmxlc2VudF9maWxlc3NlbnRfZmlsZXMFQ1JFQVRFIFRBQkxFIHNlbnRfZmlsZXMgKAogICAgICAgICAgICAgICAgICAgIG1kNV9kaWdlc3QgYmxvYiwKICAgICAgICAgICAgICAgICAgICBmaWxlX3NpemUgaW50ZWdlciwKICAgICAgICAgICAgICAgICAgICB0eXBlIGludGVnZXIsCiAgICAgICAgICAgICAgICAgICAgaWQgaW50ZWdlciwKICAgICAgICAgICAgICAgICAgICBoYXNoIGludGVnZXIsCiAgICAgICAgICAgICAgICAgICAgcHJpbWFyeSBrZXkobWQ1X2RpZ2VzdCwgZmlsZV9zaXplLCB0eXBlKQogICAgICAgICAgICAgICAgKTMFBhdHIQEAaW5kZXhzcWxpdGVfYXV0b2luZGV4X3NlbnRfZmlsZXNfMXNlbnRfZmlsZXMGAAAACAAAAACCIwMHFx0dAYQZdGFibGVlbnRpdGllc2VudGl0aWVzBENSRUFURSBUQUJMRSBlbnRpdGllcyAoCiAgICAgICAgICAgICAgICAgICAgaWQgaW50ZWdlciBwcmltYXJ5IGtleSwKICAgICAgICAgICAgICAgICAgICBoYXNoIGludGVnZXIgbm90IG51bGwsCiAgICAgICAgICAgICAgICAgICAgdXNlcm5hbWUgdGV4dCwKICAgICAgICAgICAgICAgICAgICBwaG9uZSBpbnRlZ2VyLAogICAgICAgICAgICAgICAgICAgIG5hbWUgdGV4dCwKICAgICAgICAgICAgICAgICAgICBkYXRlIGludGVnZXIKICAgICAgICAgICAgICAgICmCMQIHFx0dAYQ1dGFibGVzZXNzaW9uc3Nlc3Npb25zA0NSRUFURSBUQUJMRSBzZXNzaW9ucyAoCiAgICAgICAgICAgICAgICAgICAgZGNfaWQgaW50ZWdlciBwcmltYXJ5IGtleSwKICAgICAgICAgICAgICAgICAgICBzZXJ2ZXJfYWRkcmVzcyB0ZXh0LAogICAgICAgICAgICAgICAgICAgIHBvcnQgaW50ZWdlciwKICAgICAgICAgICAgICAgICAgICBhdXRoX2tleSBibG9iLAogICAgICAgICAgICAgICAgICAgIHRha2VvdXRfaWQgaW50ZWdlciwKICAgICAgICAgICAgICAgICAgICB0bXBfYXV0aF9rZXkgYmxvYgogICAgICAgICAgICAgICAgKUwBBhcbGwFxdGFibGV2ZXJzaW9udmVyc2lvbgJDUkVBVEUgVEFCTEUgdmVyc2lvbiAodmVyc2lvbiBpbnRlZ2VyIHByaW1hcnkga2V5KQ0AAAABD/wAD/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIIAgANAAAAAQ7hAA7hAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIIcAwgAMQKEDAwMaW0tc2VydmVyLnNwbHVzLmlyAbsXgcGBXzDp/6yXgLLI9cWfk1w7723INbSyyw1DydxaT1kjg9ZiicaSZWsEGjc5mXeu85MX3Y3yUHabhJAn93lfjQwuQsvFXhte7XISBTyhYEdHosGBQJt4HogAXxZ64jOqMRl8hbyj+8yp/tW0gTqVal7ijCdrin6Jt+WvP2J/KFY66hdRbsPgJHfAhXp6zo1kV//6JIPECMrGN9BfVRVDvTxvlN9XRFcsZFhbt1LaCOgdUSvMOx74L712P3tX/snhR5dGKRwZs2PKZDaseEiF7giMHwTX1scvfKb/ypo+fqy85HwxuKrlaPRymArj8AUJTs0vkRxAErKCOGYONoTxDQAAADgFEQAPiw77DtsPXA8aDigOlg5HD7MHtQjCB5UMCwvBDVcFkQ36CuwG8QU7ClsICQvsCOIFEQuGCEwFZguhBmMNkQw/DOgF0AkYDbMJ9A3OCDQH6gmmBksLFAdeBzQKowyEC1cPxAaNBq8KEA0tCWAIcAiXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACWggfsiBwAGHw0fBFC0Hu2m1gICYWdob19hbWluQWdobyBBbWluaw6azSaZ6MAsBwAGAAUnBC7OWReJCgICAOZ7ywr9TWVtYmVyIDpbbTRzXWsOms0moOviMQcABhcNKQQUisfXDFMCAmJhX3JpLfCdkanhtZfht5LhsLBrDprNOpOEhnIHAAYZDU8E1tF80q2vAgJhZGxpZmXwnZeU8J2XpfCdl5zwnZeU8J2XofCfmYLigI3ihpTvuI9rDprNdqGeiFwIAAYbDYFDBJhTmgrBVgICYXp6MDAxNeKAjE3MtM2EzL7MvsynzZzMnc2NzLnMmM2FYcy1zI3NoMyOzZnMvMyvzKjMmXnMt82dzJHMvsyTzI7Mlc2MzK7NnGHMtsyGzYzMmsybzZvMvsyEzYTNksy8zKNrDprNE6Hgz2kHAAYAAAAEckk0cdu9AgJrDprNJaD+gzgHAAYXDScEcts4bd+8AgJzXzkxOSAo4py34oC/4py3KSBrDprNHaHzr3oHAAYADSEEY5vWggUmAgLigIxSaWNoYXJkaw6azT2h88Y5BwAGJQ1JBCt7Fgug1QICdGl6aWlpaWlpbW9sTWFoeWEgKNmF2YfbjNinINiq24zYstuM24wp4pmSaw6azT6W4PIqBwAGHQ1TBHjA+qzcEQICaGFuem9fZGwuICDqp4HgvJLigKJPcGl1bSBhbmQgc2Fw4oCi4LyS6qeCLmsOms0loeqDPwcABikNFQSG22BerIACAmRlbF9zaGthc3RlXzAwLi4uLmsOms0yoeeSTQcABgANSwTorMErxVQCAl9UTSDCpiBGUWJlcnNyZWvilIrYsdmI2KLZhtuM2ZBrDprNG4im/hwHAAYADR0E0rwgk654AgLZhtqv24zZhmsOms0xm89BBwAGIw0zBGpi8dshXAICaWFtaW5zaGFyaWbYp9mF24zZhiDYtNix24zZgduMaw6azRqh1NNkBwAGAA0bBEjbxmAdagICTyBsaXZlbmsOms0mnZ/SSAcABh0NIwSFHRgWPTACAm1paGd0cnh54oCMICAgICAgICBrDprNE6HS/wYHAAYAAAAE6OJRg5LRAgJrDprNH6Djp0sHAAYADSUEisWifNdVAgJOYWZhcyBzaXN0ZXJrDprNIqH6hCAHAAYABR8EeuSq2EeXAgIA5kyX9LTaryA6W200c11rDprNJqH8gSsHAAYADTMEgN30ftklAgLYr9uM2KzbjOKAjNqp2KfZhNinaw6azRyvtigHAAYADR8Eh6bjqWviAgLYs9ix2YjYtCtrDprNMZ6V2S4HAAYZDT0EweaH5NGoAgJtc2Fpc2jZhdit2YXYryAg8J+YlPCfmJTimaXvuI9rDprNQ6Gl80oHAAYtDU0Eny7/unHUAgJvZmZpY2lhbF9lcWJhbF8x2KfYsiDZhdix2q8g2KjYsdqv2LTYqtmF8J+WpPCfmJRrDprNQaH48lgHAAYXDV8E1eYZjbkFAgJ2M3hzeeKAjCDigIwg4oCMIOKAjCDigIwg4oCMIPCdn4/wnZ+POvCdn5LwnZ+Paw6azUmh2YRyBwAGAA15BHceYc18BwIC4oCM2KrhqZvYtdiv2YLigIzahti02YXbgdin24zhrqvhnJTdgSDYr9mP2K7Yqtix2YXwn6uCaw6azRehvPg8BwAGAA0VBBE0J61kMQIC8J+OgGsOms1GofT1IwcABgANcwTvO5lr5R4CAtqp2YUg2YXbjNmA2KfZhSAgfCAi55qu6qSs6qSs6qSs6qSs6qSs6qSs6qSs6qSs5YygImsOms1Dmr6RMQcABh0NXQQwTJRXQpcCAmRyb2cyMDEw4pyv8J2Qi/CdkITwnZCO8J2QjfCdkJgv2qnYp9i02KjZhduM2LHZhWsOms1Eoe23IgcABgANbwQBr/tcluECAkF1cmVs4oCMINmF2LnYr9mHINmIINiz2LHYr9ix2K8g2LHZiCDar9in24zbjNiv2YVrDprNI5aQ6loHAAYbDR8ECk+9Tmx/AgJtcnRhamlpTXIgVGFqbWlyaw6azT6h5tplBwAGAA1jBG9AC8dHtQIC2KrhqZvYtdiv2YLigIzahti02YXbgdin24zhrqvhnJTdgSDZvtiz2LHZhWsOms0qofCLOAcABgANOwTA5kk+QokCAgrwnZG6zpvwnZGv8J2Rq/CdkbbwnZG+aw6azRagzNlGBwAGAA0TBOPk5QBD1AIC4oCMaw6azRug9N1RBwAGAA0dBJHpOFgujwIC2YXbjNmG2KdrDprNJpGVgz8HAAYABScEHCcOlGnwAgIA5nvLCvNNZW1iZXIgOlttNHNdaw6azRqd7984BwAGAA0bBDZ5LjNaRQICT25FIEV5RWsOms0vjq+LFQcABh0NNQRbGzpThJkCAmFybWluY2hv8J2TkPCdk7vwnZO28J2TsvCdk7drDprNQKGAoCYHAAYpDUsE43nkTlcjAgJtbW1tbW1tbTg5ODluZEF1cmVs2YbbjNiz2KrZhSDYqtqp2LMg2YbYr9uM2K9rDprNX6HuikUIAAYADYEjBCe7JVGJ7gIC4pyvIPCdlarwnZWS8J2VnvCdlZLwnZWU8J2VmSDwnZWc8J2VoPCdlZvwnZWn8J2VkvCdlZ3wnZWaIOKcryDaqdmFINmF24zYp9mFaw6azUChhK0CBwAGHQ1XBAWYq276PAICaGZoZ2p1Z2rYtNmP2YDZj9mA2Y/Zj9mA2Y/You+uqSDZvtmP2pvZgCzZgNixaw6azSWh+LN3BwAGKQ0VBIV6rbjTIAICcmFoYWFhYV8xMzkwMDBSYWhhaw6azTWR/v0kBwAGIw07BPGvAN0fsgICc3BsdXNfb2ZmZXLZvtuM2LTZhtmH2KfYryDZiNuM2pjZh2sOms0doYCcWQcABhsNEwT1iD6KhMUCAnJhX2hhaWnigIxrDprNFqGt6lsHAAYADRMEeVd9VI6OAgLimp1rDprNJ6HOqDEHAAYZBR0EMYNU0XQ+AgJ2M3hzeXMA5kwz9AJNb2158J+qu2sOms0ploHQVQcABisNGwQuUUpetTUCAnN1cHBvcnRfc2VsZnNhelVua25vd25rDprNFf////G5p6bE/wcABgAAEQTBScHy1ckCAtinaw6azUX////xua202hIHAAYjAFsELu5BEfvMAgJzb3JvdXNocGx1c9m+24zYp9mF4oCM2LHYs9in2YYg2LPYsdmI2LTigIzZvtmE2KfYs2sOms07////8bmnrIDTBwAGAABdBLkzvwUjnQIC4piGICDwnZWY8J2VoSDwnZWe8J2VkvCdlZfwnZWq8J2VkiAu8JKIlGsOms0W////8bmnn5BTBwAGAAATBJsbWSmXFwICRmZmaw6azRX////xuaefiToHAAYAABEENhK3evAUAgLYp2sOms04////8bmnpfJOBwAGJwA9BPjzS3NV+AICZmlsbXhiZGJkdXh4ddmB24zZhNmFINiz2YjYs9qp24wg8J+NkWsOms0l////8bmnpMhKBwAGAAAxBLIQJRGDTAICRmFrZSBsb3ZlIPCfjbfwn42+aw6azR7////xuaedna0HAAYhAA8EjLWkuWNLAgJzanNqc2tza2RrSGsOms0PAAcABAAAAAQEPGizaw6azjeh8dEzBwAGGwU7BMOt6DS+EwICdjN4X2JvdADme8sKhVYzWCB8IPCdn4/wnZ+XOvCdn5DwnZ+Uaw6azQ0AAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADQ/0AAgPZAAP+A+hD8oPZA+1D3kPjQ/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABCMntYBBgACCAcIAJNB2sOms4m21A+Mrb8tBgABCAcIJEHaw6azibbUD4ytzUYGAAEIBwgUQdrDprOJttQQgqtuBgACCAcIBHVB2sOms4m21BCMos82BgACCAcIdzlB2sOms4m21BGMk94tBgADCAcIAJc4QdrDprOJttQPjLGkUwYAAQgHCAVB2sOms4m21AAAAAQGAAYACAgJCA=="
             FWD_USER_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_fwd_user_local.json")
             user_fwd_cfg = load_json(FWD_USER_CFG_FILE, {
-                "src_chat_id": str(fwd_meta.get("src_chat_id", "")),
-                "src_chat_title": str(fwd_meta.get("src_chat_title", "")),
-                "src_chat_kind": str(fwd_meta.get("src_chat_kind", "channel")),
-                "src_invite_link": str(fwd_meta.get("src_invite_link", "")),
-                "src_username": str(fwd_meta.get("src_username", "")),
-                "src_msg_id": fwd_meta.get("src_msg_id"),
-                "src_msg_preview": str(fwd_meta.get("src_msg_preview", "")),
-                "interval_min": str(fwd_meta.get("interval_min", "5")),
+                "src_chat_id": "",
+                "src_chat_title": "",
+                "src_chat_kind": "channel",
+                "src_invite_link": "",
+                "src_username": "",
+                "src_msg_id": None,
+                "src_msg_preview": "",
+                "relay_msg_id": None,
+                "relay_from_uid": "",
+                "interval_min": "5",
             })
 
             def _ensure_embedded_fwd_session() -> bool:
@@ -3084,8 +2310,11 @@ async def main(page: ft.Page):
 
             _ensure_embedded_fwd_session()
 
+            def _norm_gid(val) -> str:
+                return re.sub(r"^-100", "", str(val or "").strip()).lstrip("-")
+
             fwd_pin_in = ft.TextField(
-                label="رمز مدیریت (فقط برای تغییر اکانت مرکزی)",
+                label="رمز مدیریت (فقط برای تغییر اکانت فوروارد)",
                 password=True,
                 can_reveal_password=True,
                 text_align=ft.TextAlign.LEFT,
@@ -3119,7 +2348,7 @@ async def main(page: ft.Page):
                 bgcolor=BG_INPUT,
                 border_color=BORDER_ACTIVE,
             )
-            fwd_setup_stat = ft.Text("اکانت مرکزی فوروارد به‌صورت دائمی متصل است.", size=11, color=TEXT_MUTED)
+            fwd_setup_stat = ft.Text("اکانت فوروارد به‌طور دائمی متصل است.", size=11, color=TEXT_MUTED)
 
             async def _fwd_send_otp(e):
                 if (fwd_pin_in.value or "").strip() != ADMIN_LOCK_PIN:
@@ -3237,12 +2466,11 @@ async def main(page: ft.Page):
                 bgcolor="#0C1F1A",
                 border=ft.Border.all(1.2, "#10B981"),
                 content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                    ft.Text("🔒 اکانت فوروارد مرکزی: متصل و قفل‌شده (دائمی)", size=12, weight=ft.FontWeight.BOLD, color="#10B981", expand=True),
+                    ft.Text("🔒 اکانت فوروارد: متصل و آماده (ارسال خودکار به گپ‌ها)", size=12, weight=ft.FontWeight.BOLD, color="#10B981", expand=True),
                     fwd_chg_b,
                 ]),
             )
 
-            st.setdefault("fwd_dialogs", [])
             st.setdefault("fwd_filter", "all")
             st.setdefault("fwd_src_id", str(user_fwd_cfg.get("src_chat_id", "")))
             st.setdefault("fwd_src_title", str(user_fwd_cfg.get("src_chat_title", "")))
@@ -3256,8 +2484,8 @@ async def main(page: ft.Page):
 
             def _fwd_sel_summary() -> str:
                 if user_fwd_cfg.get("src_chat_id") and user_fwd_cfg.get("src_msg_id") is not None:
-                    return f"✅ پیام انتخابی گوشی شما: «{user_fwd_cfg.get('src_msg_preview', 'پیام')}» از «{user_fwd_cfg.get('src_chat_title', '')}» (#{user_fwd_cfg.get('src_msg_id')})"
-                return "⚠️ یک چنل، گپ یا پی‌وی و سپس یکی از پیام‌های آن را انتخاب کنید"
+                    return f"✅ انتخاب‌شده از اکانت اصلی: «{user_fwd_cfg.get('src_msg_preview', 'پیام')}» در «{user_fwd_cfg.get('src_chat_title', '')}» (#{user_fwd_cfg.get('src_msg_id')})"
+                return "⚠️ یک چنل، گپ یا پی‌وی از اکانت اصلی خود و سپس پیام آن را انتخاب کنید"
 
             sel_fwd_lbl = ft.Text(
                 _fwd_sel_summary(),
@@ -3267,7 +2495,7 @@ async def main(page: ft.Page):
             )
 
             fwd_min_in = ft.TextField(
-                label="فاصله زمانی بین هر دور فوروارد در گوشی شما (دقیقه)",
+                label="فاصله زمانی بین هر دور فوروارد (دقیقه)",
                 value=str(user_fwd_cfg.get("interval_min", "5")),
                 keyboard_type=ft.KeyboardType.NUMBER,
                 text_align=ft.TextAlign.LEFT,
@@ -3280,52 +2508,10 @@ async def main(page: ft.Page):
             def set_fs(t: str, col: str = "#10B981"):
                 st["fwd_status"] = t; f_stat.value, f_stat.color = t, col; up_ctrl(f_stat)
 
-            def _classify_dialog(d, in_fwd: bool = True):
-                ent = getattr(d, "entity", None)
-                cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
-                if cid is None:
-                    return None
-                cs = str(cid)
-                title = (
-                    getattr(d, "name", None)
-                    or getattr(d, "title", None)
-                    or (getattr(ent, "title", None) if ent else None)
-                    or (f"{getattr(ent, 'first_name', '') or ''} {getattr(ent, 'last_name', '') or ''}".strip() if ent else "")
-                    or cs
-                )
-                iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
-                if cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig):
-                    kind = "channel"
-                elif iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic):
-                    kind = "user"
-                else:
-                    kind = "group"
-                uname = str(getattr(ent, "username", "") or "").strip().lstrip("@") if ent else ""
-                inv = str(getattr(ent, "invite_link", "") or getattr(ent, "link", "") or "").strip() if ent else ""
-                if not inv and uname:
-                    inv = f"https://splus.ir/{uname}"
-                return {
-                    "id": cs,
-                    "title": str(title).strip() or cs,
-                    "kind": kind,
-                    "entity": ent,
-                    "input": getattr(d, "input_entity", None) or ent or cid,
-                    "username": uname,
-                    "invite_link": inv,
-                    "in_fwd": in_fwd,
-                }
-
-            async def _get_source_join_details(cid_str: str, chat_item: dict = None) -> tuple[str, str]:
+            async def _get_main_source_details(cid_str: str) -> tuple[str, str]:
                 from splusthon.tl.functions.messages import ExportChatInviteRequest, GetExportedChatInvitesRequest, GetFullChatRequest
                 from splusthon.tl.functions.channels import GetFullChannelRequest
                 from splusthon.tl.types import InputUserSelf
-
-                link = str((chat_item or {}).get("invite_link") or "").strip()
-                uname = str((chat_item or {}).get("username") or "").strip().lstrip("@")
-                if not link and uname:
-                    link = f"https://splus.ir/{uname}"
-                if link:
-                    return link, uname
 
                 try:
                     main_cli = get_client()
@@ -3333,10 +2519,9 @@ async def main(page: ft.Page):
                     info = st["dialog_entities"].get(cid_str, {})
                     ent = info.get("entity")
                     inp = info.get("input") or ent or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
-                    if ent is not None:
-                        u = str(getattr(ent, "username", "") or "").strip().lstrip("@")
-                        if u:
-                            return f"https://splus.ir/{u}", u
+                    uname = str(getattr(ent, "username", "") or "").strip().lstrip("@") if ent else ""
+                    if uname:
+                        return f"https://splus.ir/{uname}", uname
                     for req_fn in (
                         lambda: main_cli(GetFullChannelRequest(inp)),
                         lambda: main_cli(GetFullChatRequest(abs(int(cid_str)))) if cid_str.lstrip("-").isdigit() else None,
@@ -3367,11 +2552,19 @@ async def main(page: ft.Page):
                         pass
                 except Exception:
                     pass
-                return link, uname
+                return "", ""
 
             async def _auto_join_forwarder(fc, link: str, uname: str, cid_str: str) -> bool:
                 from splusthon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
                 from splusthon.tl.functions.channels import JoinChannelRequest
+
+                target_norm = _norm_gid(cid_str)
+                try:
+                    async for d in fc.iter_dialogs(limit=100):
+                        if _norm_gid(getattr(d, "id", "")) == target_norm:
+                            return True
+                except Exception:
+                    pass
 
                 s = (link or "").strip()
                 m_url = re.search(r"https?://[^\s]+", s)
@@ -3414,64 +2607,73 @@ async def main(page: ft.Page):
                             return True
                 return False
 
-            async def _fetch_recent_20(cli, peer_obj, cid_str: str) -> list:
-                targets = [peer_obj]
-                if cid_str:
-                    p_num = int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str
-                    if p_num not in targets:
-                        targets.append(p_num)
-                raw_msgs = []
-                for tgt in targets:
-                    if tgt is None:
-                        continue
+            async def _relay_msg_from_main_to_fwd(src_cid: str, msg_id) -> tuple[str, int]:
+                # انتقال یک‌باره پیام از پی‌وی یا چت خصوصی اکانت اصلی به اکانت فوروارد تا اکانت فوروارد بتواند آن را فوروارد کند
+                main_cli = get_client()
+                await ensure_online(main_cli, False)
+                me_main = await asyncio.wait_for(main_cli.get_me(), timeout=6.0)
+                main_uid = str(getattr(me_main, "id", "") or "").strip()
+
+                fc = _SClient(FWD_SESSION_PATH)
+                await asyncio.wait_for(fc.connect(), timeout=10.0)
+                try:
+                    me_f = await asyncio.wait_for(fc.get_me(), timeout=6.0)
+                    f_uid = str(getattr(me_f, "id", "") or "").strip()
+                    f_uname = str(getattr(me_f, "username", "") or "").strip().lstrip("@")
+
+                    fwd_peer_on_main = None
+                    if f_uname:
+                        try:
+                            fwd_peer_on_main = await asyncio.wait_for(main_cli.get_entity(f"@{f_uname}"), timeout=5.0)
+                        except Exception:
+                            pass
+                    if fwd_peer_on_main is None and f_uid:
+                        fwd_peer_on_main = int(f_uid) if f_uid.isdigit() else f_uid
+
+                    info = st["dialog_entities"].get(src_cid, {})
+                    src_peer_main = info.get("input") or info.get("entity") or (int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid)
+                    mid_i = int(msg_id) if str(msg_id).isdigit() else msg_id
+
+                    sent_res = await asyncio.wait_for(main_cli.forward_messages(fwd_peer_on_main, mid_i, src_peer_main), timeout=8.0)
+                    rel_mid = getattr(sent_res, "id", None)
+                    if rel_mid is None and isinstance(sent_res, list) and sent_res:
+                        rel_mid = getattr(sent_res[0], "id", None)
+                    if rel_mid is None:
+                        await asyncio.sleep(0.8)
+                        recent_pv = await to_list(fc.get_messages(int(main_uid) if main_uid.isdigit() else main_uid, limit=3), timeout=6.0)
+                        if recent_pv:
+                            rel_mid = getattr(recent_pv[0], "id", None)
+                    return main_uid, rel_mid
+                finally:
                     try:
-                        raw_msgs = await to_list(cli.get_messages(tgt, limit=20), timeout=8.0)
-                        if raw_msgs:
-                            break
+                        await fc.disconnect()
                     except Exception:
                         pass
-                parsed_msgs = []
-                for m in raw_msgs[:20]:
-                    mid = getattr(m, "id", None) if not isinstance(m, dict) else m.get("id")
-                    if mid is None:
-                        continue
-                    txt = (getattr(m, "text", None) or getattr(m, "message", None)) if not isinstance(m, dict) else (m.get("text") or m.get("message"))
-                    if not txt:
-                        media = getattr(m, "media", None) if not isinstance(m, dict) else m.get("media")
-                        txt = "📎 پیام رسانه‌ای / فایل / استیکر" if media else "پیام بدون متن"
-                    prev = " ".join(str(txt).split())[:55]
-                    parsed_msgs.append({"id": mid, "preview": prev})
-                return parsed_msgs
 
             def draw_fwd_chats():
                 fwd_chats_col.controls.clear()
                 flt = st.get("fwd_filter", "all")
-                base_list = st["fwd_dialogs"]
-                if not base_list and st.get("dialogs"):
-                    base_list = [
-                        {
-                            "id": x["id"],
-                            "title": x["title"],
-                            "kind": x["kind"],
-                            "entity": st["dialog_entities"].get(x["id"], {}).get("entity"),
-                            "input": st["dialog_entities"].get(x["id"], {}).get("input") or x["id"],
-                            "username": "",
-                            "invite_link": "",
-                            "in_fwd": False,
-                        }
-                        for x in st["dialogs"]
-                    ]
-                    st["fwd_dialogs"] = base_list
-
-                items = [x for x in base_list if flt == "all" or x["kind"] == flt]
-                if not items:
-                    fwd_chats_col.controls.append(ft.Text("روی «🔄 دریافت چنل/گپ/پی‌وی» بزنید.", size=11, color=TEXT_MUTED))
+                main_items = st.get("dialogs", [])
+                if not main_items:
+                    msg = "⏳ در حال دریافت چت‌های اکانت اصلی..." if st.get("dialogs_loading") else "روی «🔄 دریافت از اکانت اصلی» بزنید."
+                    fwd_chats_col.controls.append(ft.Text(msg, size=11, color=TEXT_MUTED))
                     return
-                icons = {"channel": "📢", "group": "👥", "user": "👤"}
+
+                def _match_flt(k: str) -> bool:
+                    if flt == "all":
+                        return True
+                    if flt == "pv":
+                        return k in ("pv", "user")
+                    return k == flt
+
+                items = [x for x in main_items if _match_flt(x.get("kind", "group"))]
+                if not items:
+                    fwd_chats_col.controls.append(ft.Text("موردی در این دسته در اکانت اصلی یافت نشد.", size=11, color=TEXT_MUTED))
+                    return
+                icons = {"channel": "📢", "group": "👥", "pv": "👤", "user": "👤"}
                 for it in items[:50]:
-                    cid, title, kind = it["id"], it["title"], it["kind"]
+                    cid, title, kind = str(it["id"]), it["title"], it.get("kind", "group")
                     sel = str(st.get("fwd_src_id", "")) == cid
-                    badge_txt = "✅ انتخاب‌شده" if sel else ("مشاهده پیام‌ها" if it.get("in_fwd") else "عضویت + پیام‌ها")
                     fwd_chats_col.controls.append(ft.Container(
                         padding=ft.Padding.symmetric(horizontal=8, vertical=6),
                         border_radius=ft.BorderRadius.all(8),
@@ -3481,7 +2683,7 @@ async def main(page: ft.Page):
                         on_click=bind_async(_pick_fwd_chat, it),
                         content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                             ft.Text(f"{icons.get(kind, '💬')} {title}", size=12, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
-                            ft.Text(badge_txt, size=11, color="#10B981" if sel else "#64748B"),
+                            ft.Text("✅ انتخاب‌شده" if sel else "مشاهده پیام‌ها", size=11, color="#10B981" if sel else "#64748B"),
                         ]),
                     ))
 
@@ -3489,7 +2691,7 @@ async def main(page: ft.Page):
                 fwd_msgs_col.controls.clear()
                 msgs = st.get("fwd_src_msgs", [])
                 if not msgs:
-                    fwd_msgs_col.controls.append(ft.Text("روی یک چنل، گپ یا پی‌وی بزنید تا پیام‌های اخیرش نمایش داده شود.", size=11, color=TEXT_MUTED))
+                    fwd_msgs_col.controls.append(ft.Text("روی یک چنل، گپ یا پی‌وی از اکانت اصلی بزنید تا پیام‌هایش نمایش داده شود.", size=11, color=TEXT_MUTED))
                     return
                 cur_mid = str(user_fwd_cfg.get("src_msg_id", ""))
                 cur_cid = str(user_fwd_cfg.get("src_chat_id", ""))
@@ -3515,92 +2717,47 @@ async def main(page: ft.Page):
                 safe_up()
 
             async def _load_fwd_dialogs(e=None):
-                _ensure_embedded_fwd_session()
-                set_fs("⏳ در حال دریافت لیست چنل‌ها، گپ‌ها و پی‌وی‌ها...", "#F59E0B")
-                merged = {}
-                fc = None
-                try:
-                    fc = _SClient(FWD_SESSION_PATH)
-                    await asyncio.wait_for(fc.connect(), timeout=12.0)
-                    async for d in fc.iter_dialogs(limit=150):
-                        it = _classify_dialog(d, in_fwd=True)
-                        if it:
-                            merged[it["id"]] = it
-                except Exception:
-                    pass
-                finally:
-                    if fc is not None:
-                        try: await fc.disconnect()
-                        except Exception: pass
-
-                for x in st.get("dialogs", []):
-                    cid = str(x["id"])
-                    if cid not in merged:
-                        ent = st["dialog_entities"].get(cid, {}).get("entity")
-                        uname = str(getattr(ent, "username", "") or "").strip().lstrip("@") if ent else ""
-                        inv = f"https://splus.ir/{uname}" if uname else ""
-                        merged[cid] = {
-                            "id": cid,
-                            "title": x["title"],
-                            "kind": x["kind"],
-                            "entity": ent,
-                            "input": st["dialog_entities"].get(cid, {}).get("input") or cid,
-                            "username": uname,
-                            "invite_link": inv,
-                            "in_fwd": False,
-                        }
-
-                st["fwd_dialogs"] = list(merged.values())
+                set_fs("⏳ در حال دریافت چنل‌ها، گپ‌ها و پی‌وی‌های اکانت اصلی...", "#F59E0B")
+                safe_up()
+                await fetch_dialogs(150)
                 draw_fwd_chats()
-                set_fs(f"✅ {len(st['fwd_dialogs'])} چنل، گپ و پی‌وی برای گوشی شما بارگذاری شد.", "#10B981")
+                set_fs(f"✅ {len(st.get('dialogs', []))} چنل، گپ و پی‌وی از اکانت اصلی دریافت شد.", "#10B981")
                 safe_up()
 
             async def _pick_fwd_chat(e, chat_item: dict):
-                _ensure_embedded_fwd_session()
                 cid_str = str(chat_item["id"])
                 title = chat_item["title"]
-                kind = chat_item.get("kind", "channel")
+                kind = chat_item.get("kind", "group")
                 st["fwd_src_id"] = cid_str
                 st["fwd_src_title"] = title
                 st["fwd_src_kind"] = kind
                 draw_fwd_chats()
-                set_fs(f"⏳ در حال دریافت پیام‌های اخیر «{title}»...", "#F59E0B")
+                set_fs(f"⏳ در حال دریافت پیام‌های اخیر «{title}» از اکانت اصلی...", "#F59E0B")
                 safe_up()
 
-                link, uname = await _get_source_join_details(cid_str, chat_item)
-                st["fwd_src_link"] = link
-                st["fwd_src_uname"] = uname
-
                 parsed_msgs = []
-                fc = None
                 try:
-                    fc = _SClient(FWD_SESSION_PATH)
-                    await asyncio.wait_for(fc.connect(), timeout=12.0)
-                    if not chat_item.get("in_fwd") and kind in ("channel", "group"):
-                        set_fs(f"🔄 عضویت خودکار اکانت فوروارد در «{title}»...", "#F59E0B")
-                        if await _auto_join_forwarder(fc, link, uname, cid_str):
-                            chat_item["in_fwd"] = True
-                            await asyncio.sleep(0.8)
-                    p_fc = int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str
-                    parsed_msgs = await _fetch_recent_20(fc, p_fc, cid_str)
-                except Exception:
-                    pass
-                finally:
-                    if fc is not None:
-                        try: await fc.disconnect()
-                        except Exception: pass
-
-                if not parsed_msgs:
-                    try:
-                        main_cli = get_client()
-                        await ensure_online(main_cli, False)
-                        p_main = chat_item.get("input") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
-                        parsed_msgs = await _fetch_recent_20(main_cli, p_main, cid_str)
-                    except Exception:
-                        pass
+                    main_cli = get_client()
+                    await ensure_online(main_cli, False)
+                    info = st["dialog_entities"].get(cid_str, {})
+                    p_main = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
+                    raw_msgs = await to_list(main_cli.get_messages(p_main, limit=20), timeout=8.0)
+                    for m in raw_msgs[:20]:
+                        mid = getattr(m, "id", None) if not isinstance(m, dict) else m.get("id")
+                        if mid is None:
+                            continue
+                        txt = (getattr(m, "text", None) or getattr(m, "message", None)) if not isinstance(m, dict) else (m.get("text") or m.get("message"))
+                        if not txt:
+                            media = getattr(m, "media", None) if not isinstance(m, dict) else m.get("media")
+                            txt = "📎 پیام رسانه‌ای / فایل / استیکر" if media else "پیام بدون متن"
+                        prev = " ".join(str(txt).split())[:55]
+                        parsed_msgs.append({"id": mid, "preview": prev})
+                except Exception as ex:
+                    set_fs(f"❌ خطا در دریافت پیام‌ها: {ex}", RED_NEON)
+                    safe_up()
+                    return
 
                 st["fwd_src_msgs"] = parsed_msgs
-                draw_fwd_chats()
                 draw_fwd_msgs()
                 if parsed_msgs:
                     set_fs(f"✅ {len(parsed_msgs)} پیام اخیر از «{title}» دریافت شد؛ روی پیام دلخواه بزنید.", "#10B981")
@@ -3609,18 +2766,38 @@ async def main(page: ft.Page):
                 safe_up()
 
             async def _pick_fwd_msg(e, msg_item: dict):
-                user_fwd_cfg["src_chat_id"] = str(st.get("fwd_src_id", ""))
-                user_fwd_cfg["src_chat_title"] = str(st.get("fwd_src_title", ""))
-                user_fwd_cfg["src_chat_kind"] = str(st.get("fwd_src_kind", "channel"))
-                user_fwd_cfg["src_invite_link"] = str(st.get("fwd_src_link", ""))
-                user_fwd_cfg["src_username"] = str(st.get("fwd_src_uname", ""))
-                user_fwd_cfg["src_msg_id"] = msg_item["id"]
-                user_fwd_cfg["src_msg_preview"] = msg_item["preview"]
+                cid_str = str(st.get("fwd_src_id", ""))
+                kind = str(st.get("fwd_src_kind", "group"))
+                set_fs("⏳ در حال آماده‌سازی پیام برای اکانت فوروارد...", "#F59E0B")
+                safe_up()
+
+                link, uname = "", ""
+                if kind in ("channel", "group"):
+                    link, uname = await _get_main_source_details(cid_str)
+
+                rel_uid, rel_mid = "", None
+                if kind in ("pv", "user") or (not link and not uname):
+                    try:
+                        rel_uid, rel_mid = await _relay_msg_from_main_to_fwd(cid_str, msg_item["id"])
+                    except Exception:
+                        pass
+
+                user_fwd_cfg.update({
+                    "src_chat_id": cid_str,
+                    "src_chat_title": str(st.get("fwd_src_title", "")),
+                    "src_chat_kind": kind,
+                    "src_invite_link": link,
+                    "src_username": uname,
+                    "src_msg_id": msg_item["id"],
+                    "src_msg_preview": msg_item["preview"],
+                    "relay_from_uid": rel_uid,
+                    "relay_msg_id": rel_mid,
+                })
                 save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
                 sel_fwd_lbl.value = _fwd_sel_summary()
                 sel_fwd_lbl.color = "#10B981"
                 draw_fwd_msgs()
-                set_fs("✅ پیام انتخابی در گوشی شما ذخیره شد! روی «🚀 شروع فوروارد خودکار» بزنید.", "#10B981")
+                set_fs("✅ پیام از اکانت اصلی انتخاب شد! روی «🚀 شروع فوروارد خودکار» بزنید.", "#10B981")
                 safe_up()
 
             async def run_auto_fwd():
@@ -3637,20 +2814,23 @@ async def main(page: ft.Page):
                     while st["fwd_running"]:
                         src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
                         src_title = str(user_fwd_cfg.get("src_chat_title") or src_cid).strip()
-                        src_kind = str(user_fwd_cfg.get("src_chat_kind") or "channel").strip()
+                        src_kind = str(user_fwd_cfg.get("src_chat_kind") or "group").strip()
                         src_mid = user_fwd_cfg.get("src_msg_id")
+                        rel_uid = str(user_fwd_cfg.get("relay_from_uid") or "").strip()
+                        rel_mid = user_fwd_cfg.get("relay_msg_id")
                         try:
                             mins = max(1, int(user_fwd_cfg.get("interval_min") or 5))
                         except ValueError:
                             mins = 5
 
                         if not src_cid or src_mid is None:
-                            set_fs("❌ ابتدا یک پیام از چنل، گپ یا پی‌وی انتخاب کنید!", RED_NEON)
+                            set_fs("❌ ابتدا یک پیام از اکانت اصلی انتخاب کنید!", RED_NEON)
                             break
 
-                        set_fs("🔍 در حال بررسی عضویت در مبدأ و لیست گپ‌ها...", "#F59E0B")
+                        set_fs("🔍 در حال بررسی گپ‌های اکانت فوروارد...", "#F59E0B")
                         src_peer = None
                         target_groups = []
+                        src_norm = _norm_gid(src_cid)
                         async for d in fc.iter_dialogs(limit=150):
                             ent = getattr(d, "entity", None)
                             cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
@@ -3658,19 +2838,22 @@ async def main(page: ft.Page):
                                 continue
                             cs = str(cid)
                             p_obj = getattr(d, "input_entity", None) or ent or cid
-                            if cs == src_cid:
+                            if _norm_gid(cs) == src_norm:
                                 src_peer = p_obj
                             iu, ig, ic = getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
                             is_grp = not (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) and not (cs.startswith("c0") or (ic and getattr(ent, "broadcast", False) and not ig))
-                            if is_grp and cs != src_cid:
+                            if is_grp and _norm_gid(cs) != src_norm:
                                 target_groups.append(p_obj)
 
-                        if src_peer is None and src_kind in ("channel", "group"):
-                            set_fs(f"🔄 عضویت خودکار در «{src_title}»...", "#F59E0B")
+                        fwd_from_peer = src_peer
+                        fwd_msg_val = int(src_mid) if str(src_mid).isdigit() else src_mid
+
+                        if fwd_from_peer is None and src_kind in ("channel", "group"):
+                            set_fs(f"🔄 عضویت خودکار اکانت فوروارد در «{src_title}»...", "#F59E0B")
                             s_link = str(user_fwd_cfg.get("src_invite_link") or "").strip()
                             s_uname = str(user_fwd_cfg.get("src_username") or "").strip()
                             if not s_link and not s_uname:
-                                s_link, s_uname = await _get_source_join_details(src_cid)
+                                s_link, s_uname = await _get_main_source_details(src_cid)
                                 if s_link or s_uname:
                                     user_fwd_cfg["src_invite_link"] = s_link
                                     user_fwd_cfg["src_username"] = s_uname
@@ -3680,25 +2863,41 @@ async def main(page: ft.Page):
                                 async for d in fc.iter_dialogs(limit=150):
                                     ent = getattr(d, "entity", None)
                                     cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
-                                    if cid is not None and str(cid) == src_cid:
-                                        src_peer = getattr(d, "input_entity", None) or ent or cid
+                                    if cid is not None and _norm_gid(cid) == src_norm:
+                                        fwd_from_peer = getattr(d, "input_entity", None) or ent or cid
                                         break
 
-                        if src_peer is None:
-                            src_peer = int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid
+                        # استفاده از پیام منتقل‌شده از پی‌وی اکانت اصلی در صورت عدم عضویت مستقیم
+                        if fwd_from_peer is None:
+                            if rel_uid and rel_mid is not None:
+                                fwd_from_peer = int(rel_uid) if rel_uid.isdigit() else rel_uid
+                                fwd_msg_val = int(rel_mid) if str(rel_mid).isdigit() else rel_mid
+                            else:
+                                try:
+                                    r_u, r_m = await _relay_msg_from_main_to_fwd(src_cid, src_mid)
+                                    if r_u and r_m is not None:
+                                        user_fwd_cfg["relay_from_uid"] = r_u
+                                        user_fwd_cfg["relay_msg_id"] = r_m
+                                        save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
+                                        fwd_from_peer = int(r_u) if r_u.isdigit() else r_u
+                                        fwd_msg_val = int(r_m) if str(r_m).isdigit() else r_m
+                                except Exception:
+                                    pass
+
+                        if fwd_from_peer is None:
+                            fwd_from_peer = int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid
 
                         if not target_groups:
-                            set_fs("⚠️ اکانت فورواردر در هیچ گپ مقصدی عضو نیست.", "#F59E0B")
+                            set_fs("⚠️ اکانت فوروارد در هیچ گپ مقصدی عضو نیست.", "#F59E0B")
                             await asyncio.sleep(30)
                             continue
 
-                        mid_val = int(src_mid) if str(src_mid).isdigit() else src_mid
                         sent_g = 0
                         for g_peer in target_groups:
                             if not st["fwd_running"]:
                                 break
                             try:
-                                await asyncio.wait_for(fc.forward_messages(g_peer, mid_val, src_peer), timeout=8.0)
+                                await asyncio.wait_for(fc.forward_messages(g_peer, fwd_msg_val, fwd_from_peer), timeout=8.0)
                                 sent_g += 1
                             except Exception:
                                 pass
@@ -3729,7 +2928,7 @@ async def main(page: ft.Page):
                     set_fs("⏳ در حال توقف فوری فوروارد...", "#F59E0B")
                     return
                 if not user_fwd_cfg.get("src_chat_id") or user_fwd_cfg.get("src_msg_id") is None:
-                    set_fs("❌ ابتدا یک چنل، گپ یا پی‌وی و سپس یک پیام را در گوشی خود انتخاب کنید!", RED_NEON)
+                    set_fs("❌ ابتدا یک چنل، گپ یا پی‌وی و سپس یک پیام از اکانت اصلی انتخاب کنید!", RED_NEON)
                     return
                 user_fwd_cfg["interval_min"] = (fwd_min_in.value or "5").strip()
                 save_json(FWD_USER_CFG_FILE, user_fwd_cfg)
@@ -3738,11 +2937,11 @@ async def main(page: ft.Page):
                 up_ctrl(fbtn)
                 asyncio.create_task(run_auto_fwd())
 
-            rel_fwd_b, _ = make_btn("🔄 دریافت چنل/گپ/پی‌وی", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
+            rel_fwd_b, _ = make_btn("🔄 دریافت از اکانت اصلی", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
             flt_all_b, _ = make_btn("همه", bind_async(_set_fwd_flt, "all"), bgcolor=BG_INPUT, height=32, expand=True)
             flt_ch_b, _ = make_btn("📢 کانال", bind_async(_set_fwd_flt, "channel"), bgcolor=BG_INPUT, height=32, expand=True)
             flt_gr_b, _ = make_btn("👥 گپ", bind_async(_set_fwd_flt, "group"), bgcolor=BG_INPUT, height=32, expand=True)
-            flt_pv_b, _ = make_btn("👤 پی‌وی", bind_async(_set_fwd_flt, "user"), bgcolor=BG_INPUT, height=32, expand=True)
+            flt_pv_b, _ = make_btn("👤 پی‌وی", bind_async(_set_fwd_flt, "pv"), bgcolor=BG_INPUT, height=32, expand=True)
 
             draw_fwd_chats()
             draw_fwd_msgs()
@@ -3754,13 +2953,13 @@ async def main(page: ft.Page):
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
                         ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                            ft.Text("👑 فوروارد خودکار پیام (تنظیم اختصاصی هر گوشی)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            ft.Text("👑 فوروارد خودکار پیام (انتخاب از اکانت اصلی)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                             rel_fwd_b,
                         ]),
                         locked_badge,
                         ft.Row(spacing=4, controls=[flt_all_b, flt_ch_b, flt_gr_b, flt_pv_b]),
                         fwd_chats_col,
-                        ft.Text("📩 پیام‌های اخیر چت انتخاب‌شده (روی پیام بزنید):", size=12, color=TEXT_MUTED),
+                        ft.Text("📩 پیام‌های اخیر اکانت اصلی شما (روی پیام بزنید):", size=12, color=TEXT_MUTED),
                         fwd_msgs_col,
                         sel_fwd_lbl,
                         fwd_min_in,
@@ -3770,8 +2969,6 @@ async def main(page: ft.Page):
                 ),
             ])
 
-        # ==========================================
-        # تب ساعت افق تهران کنار اسم
         # ==========================================
         def build_clock():
             lsl = ft.Text(f"🕒 آخرین همگام‌سازی: {st['last_clock_sync_str']}", size=12, color="#10B981")
