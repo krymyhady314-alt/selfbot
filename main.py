@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.9.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -52,18 +52,16 @@ def boost_sqlite_session(client=None, base_path: str = SESSION_PATH):
                 con.execute("PRAGMA journal_mode=WAL;"); con.execute("PRAGMA synchronous=OFF;"); con.close()
             except Exception: pass
 
-import logging
-import asyncio, os, re, time, random, json
-from collections import defaultdict, deque
+import asyncio
+import os
+import re
+import time
+import random
+from splusthon import SoroushClient, events, utils
 from splusthon.tl.types import ChannelParticipantsAdmins, MessageEntityMentionName, InputMessageEntityMentionName, InputUser, ChannelParticipantAdmin, ChannelParticipantCreator, ChatParticipantAdmin, ChatParticipantCreator
 from splusthon.tl.functions.users import GetFullUserRequest
 from splusthon.tl.functions.channels import GetParticipantRequest
 from splusthon.tl.functions.messages import UpdatePinnedMessageRequest, GetFullChatRequest, DeleteHistoryRequest
-import urllib.request
-import urllib.parse
-import tempfile
-import shutil
-import subprocess
 import hashlib
 import math
 from splusthon.tl.functions.upload import SaveFilePartRequest
@@ -71,8 +69,6 @@ from splusthon.tl.functions.help import GetConfigRequest
 from splusthon.tl.functions.messages import SendMediaRequest
 from splusthon.tl.types import InputFile, InputMediaUploadedDocument, DocumentAttributeAudio
 from splusthon.network import MTProtoSender
-import edge_tts
-from gtts import gTTS
 
 async def _upload_to_file_server(client, file_path):
     file_size = os.path.getsize(file_path)
@@ -119,6 +115,7 @@ async def _upload_to_file_server(client, file_path):
 
 async def _v3x_direct_upload(cli, file_path: str):
     return await _upload_to_file_server(cli, file_path)
+
 
 def load_json(path: str, default):
     try:
@@ -747,147 +744,51 @@ async def main(page: ft.Page):
             for kw in ("reply_to", "reply_to_msg_id", "reply_to_message_id"):
                 try:
                     r = fn(peer, txt, **{kw: rep})
-                    return await asyncio.wait_for(r, timeout=4.5) if inspect.isawaitable(r) else r
+                    return await asyncio.wait_for(r, timeout=6.0) if inspect.isawaitable(r) else r
                 except TypeError: continue
         r = fn(peer, txt)
-        return await asyncio.wait_for(r, timeout=4.5) if inspect.isawaitable(r) else r
+        return await asyncio.wait_for(r, timeout=6.0) if inspect.isawaitable(r) else r
 
     async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None) -> bool:
-        sfn = getattr(c, "send_message", None) or getattr(c, "send_text", None)
+        cli = get_client()
+        sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
         if not callable(sfn): return False
         exact_text = (text or "").strip()
         if not exact_text: return False
+
+        burst_n = st.get("_burst_counter", 0) + 1
+        st["_burst_counter"] = burst_n
+        if burst_n % 35 == 0:
+            await asyncio.sleep(0.04)
+
         eff_rep = random.choice(rpool) if (rep is None and rpool and random.random() < 0.5) else rep
-        for att in range(1, 3):
+        for att in range(1, 4):
             try:
-                if not c.is_connected():
-                    await ensure_online(c, False)
-                    peer = await resolve_peer(c, raw_t)
+                if not cli.is_connected():
+                    await ensure_online(cli, True)
+                    cli = get_client()
+                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+                    peer = await resolve_peer(cli, raw_t)
                 await _call_send(sfn, peer, exact_text, eff_rep)
                 st["last_net_ok"] = time.monotonic()
                 return True
             except Exception as ex:
-                w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", str(ex).lower())) else None)
+                err_low = str(ex).lower()
+                w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_low)) else None)
                 if w:
-                    slp = min(int(w) + 1, 15)
+                    slp = min(int(w) + 1, 20)
                     if flood_box is not None: flood_box[0] = slp
                     await asyncio.sleep(slp)
                     if flood_box is not None: flood_box[0] = 0
                     continue
-                if att == 1:
-                    st["entity_cache"].pop((raw_t or "").strip(), None)
-                    peer = await resolve_peer(c, raw_t)
-                    await asyncio.sleep(0.08)
+                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "timeout", "socket", "eof")):
+                    await ensure_online(cli, True)
+                    cli = get_client()
+                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+                st["entity_cache"].pop((raw_t or "").strip(), None)
+                peer = await resolve_peer(cli, raw_t)
+                await asyncio.sleep(0.15 * att)
         return False
-
-    async def _resolve_bg_helper_peer(cli, force_refresh: bool = False):
-        from splusthon.tl.functions.contacts import ImportContactsRequest
-        from splusthon.tl.types import InputPhoneContact
-
-        if not force_refresh and st.get("bg_helper_inp") is not None:
-            return st.get("bg_helper_ent"), st.get("bg_helper_inp")
-
-        for ph in ("+989919382149", "989919382149"):
-            try:
-                imp = await asyncio.wait_for(
-                    cli(ImportContactsRequest([InputPhoneContact(client_id=0, phone=ph, first_name="V3X", last_name="Bot")])),
-                    timeout=4.0,
-                )
-                us = getattr(imp, "users", None) or []
-                if us:
-                    inp = await asyncio.wait_for(cli.get_input_entity(us[0]), timeout=3.0)
-                    st["bg_helper_ent"], st["bg_helper_inp"] = us[0], inp
-                    return us[0], inp
-            except Exception:
-                pass
-
-        for cand in (71067827, "@V3XSYS"):
-            try:
-                ent = await asyncio.wait_for(cli.get_entity(cand), timeout=3.5)
-                if ent is not None:
-                    inp = await asyncio.wait_for(cli.get_input_entity(ent), timeout=3.0)
-                    st["bg_helper_ent"], st["bg_helper_inp"] = ent, inp
-                    return ent, inp
-            except Exception:
-                pass
-
-        st["bg_helper_inp"] = 71067827
-        return None, 71067827
-
-    async def _send_bg_cmd(cli, text_cmd: str = None, forward_from=None, forward_mid=None, file_path: str = None):
-        _, bot_inp = await _resolve_bg_helper_peer(cli, False)
-        for attempt in (1, 2):
-            try:
-                if file_path and os.path.exists(file_path):
-                    up_media = await asyncio.wait_for(_v3x_direct_upload(cli, file_path), timeout=45.0)
-                    await asyncio.wait_for(cli.send_file(bot_inp, up_media), timeout=15.0)
-                elif forward_from is not None and forward_mid is not None:
-                    try:
-                        await asyncio.wait_for(cli.forward_messages(bot_inp, forward_mid, forward_from), timeout=6.0)
-                    except Exception:
-                        orig_list = await to_list(cli.get_messages(forward_from, ids=[forward_mid]), timeout=5.0)
-                        if orig_list and orig_list[0] is not None:
-                            await asyncio.wait_for(cli.send_message(bot_inp, orig_list[0]), timeout=6.0)
-                elif text_cmd:
-                    await asyncio.wait_for(cli.send_message(bot_inp, text_cmd), timeout=6.0)
-                return True
-            except Exception:
-                if attempt == 1:
-                    _, bot_inp = await _resolve_bg_helper_peer(cli, True)
-                    await asyncio.sleep(0.3)
-        return False
-
-    async def _get_chat_join_info(cli, raw_cid: str) -> tuple[object, str, str]:
-        from splusthon.tl.functions.messages import ExportChatInviteRequest, GetExportedChatInvitesRequest, GetFullChatRequest
-        from splusthon.tl.functions.channels import GetFullChannelRequest
-        from splusthon.tl.types import InputUserSelf
-
-        info = st["dialog_entities"].get(raw_cid, {})
-        ent = info.get("entity")
-        inp = info.get("input") or ent or (int(raw_cid) if str(raw_cid).lstrip("-").isdigit() else raw_cid)
-        uname = str(getattr(ent, "username", "") or "").strip().lstrip("@") if ent else ""
-        if uname:
-            return inp, uname, f"https://splus.ir/{uname}"
-
-        for obj in (ent, inp):
-            for attr in ("invite_link", "link", "join_link"):
-                v = getattr(obj, attr, None)
-                if isinstance(v, str) and "http" in v:
-                    return inp, uname, v.strip()
-
-        for req_fn in (
-            lambda: cli(GetFullChannelRequest(inp)),
-            lambda: cli(GetFullChatRequest(abs(int(raw_cid)))) if str(raw_cid).lstrip("-").isdigit() else None,
-        ):
-            try:
-                coro = req_fn()
-                if coro is None:
-                    continue
-                full = await asyncio.wait_for(coro, timeout=3.5)
-                lk = getattr(getattr(getattr(full, "full_chat", None), "exported_invite", None), "link", None)
-                if isinstance(lk, str) and "http" in lk:
-                    return inp, uname, lk.strip()
-            except Exception:
-                pass
-
-        try:
-            invs = await asyncio.wait_for(cli(GetExportedChatInvitesRequest(peer=inp, admin_id=InputUserSelf(), limit=3)), timeout=3.5)
-            for iv in getattr(invs, "invites", []) or []:
-                lk = getattr(iv, "link", None)
-                if isinstance(lk, str) and "http" in lk:
-                    return inp, uname, lk.strip()
-        except Exception:
-            pass
-
-        try:
-            exp = await asyncio.wait_for(cli(ExportChatInviteRequest(peer=inp)), timeout=3.5)
-            lk = getattr(exp, "link", None)
-            if isinstance(lk, str) and "http" in lk:
-                return inp, uname, lk.strip()
-        except Exception:
-            pass
-
-        return inp, uname, ""
 
     async def send_channel_post(c, raw_cid: str, clip_path: str, caption: str, media_url: str = "") -> tuple[bool, str]:
         try:
