@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.2.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.3.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -714,43 +714,77 @@ async def main(page: ft.Page):
 
     async def send_channel_post(c, raw_cid: str, clip_path: str, caption: str) -> tuple[bool, str]:
         try:
-            await ensure_online(c, False)
-            peer = await resolve_peer(c, raw_cid)
+            cli = get_client()
+            await ensure_online(cli, False)
+            cands = await get_peer_candidates(cli, raw_cid)
+            if not cands:
+                cands = [await resolve_peer(cli, raw_cid)]
             cap = (caption or "").strip()
             cp = (clip_path or "").strip()
-            if cp and os.path.exists(cp):
-                sfile = getattr(c, "send_file", None) or getattr(c, "send_media", None) or getattr(c, "send_video", None)
-                if callable(sfile):
+            last_err = "کانال یافت نشد یا دسترسی ارسال ندارید"
+
+            for peer in cands:
+                if peer is None:
+                    continue
+                if cp and os.path.exists(cp):
+                    sfile = getattr(cli, "send_file", None) or getattr(cli, "send_media", None) or getattr(cli, "send_video", None)
+                    if callable(sfile):
+                        try:
+                            r = sfile(peer, cp, caption=cap)
+                            if inspect.isawaitable(r):
+                                await asyncio.wait_for(r, timeout=45.0)
+                            return True, "کلیپ و متن در کانال منتشر شد ✅"
+                        except TypeError:
+                            try:
+                                r = sfile(peer, cp)
+                                if inspect.isawaitable(r):
+                                    await asyncio.wait_for(r, timeout=45.0)
+                                if cap:
+                                    await send_pipeline_msg(cli, peer, raw_cid, cap)
+                                return True, "کلیپ و متن در کانال منتشر شد ✅"
+                            except Exception as e_f:
+                                last_err = str(e_f)
+                                continue
+                        except Exception as e_f:
+                            last_err = str(e_f)
+                            continue
+                elif cap:
                     try:
-                        r = sfile(peer, cp, caption=cap)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=45.0)
-                        return True, "کلیپ و متن در کانال منتشر شد ✅"
-                    except TypeError:
-                        r = sfile(peer, cp)
-                        if inspect.isawaitable(r): await asyncio.wait_for(r, timeout=45.0)
-                        if cap:
-                            await send_pipeline_msg(c, peer, raw_cid, cap)
-                        return True, "کلیپ و متن در کانال منتشر شد ✅"
-            if cap:
-                ok = await send_pipeline_msg(c, peer, raw_cid, cap)
-                return (True, "پست متنی در کانال منتشر شد ✅") if ok else (False, "خطا در ارسال پیام به کانال")
-            return False, "کلیپ یا متنی برای انتشار وارد نشده است."
+                        ok = await send_pipeline_msg(cli, peer, raw_cid, cap)
+                        if ok:
+                            return True, "پست متنی در کانال منتشر شد ✅"
+                    except Exception as e_m:
+                        last_err = str(e_m)
+                        continue
+                else:
+                    return False, "کلیپ یا متنی برای انتشار وارد نشده است."
+
+            return False, f"ارسال ناموفق: {last_err}"
         except Exception as ex:
             return False, f"خطا: {ex}"
 
-    async def process_channel_schedules(c):
+    async def process_channel_schedules(c=None):
         if not st["chan_tasks"]:
             return
-        now_dt = datetime.datetime.now(TEHRAN_TZ)
+        now_ts = datetime.datetime.now(TEHRAN_TZ).timestamp()
         changed = False
-        for task in st["chan_tasks"]:
+        for task in list(st["chan_tasks"]):
             if task.get("status") != "pending":
                 continue
             try:
                 due_ts = float(task.get("due_ts", 0))
-                if due_ts > 0 and now_dt.timestamp() >= due_ts:
+                if due_ts > 0 and now_ts >= due_ts:
                     task["status"] = "running"
-                    ok, info_msg = await send_channel_post(c, task["channel_id"], task.get("clip_path", ""), task.get("caption", ""))
+                    save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+                    cb_q = st.get("on_chan_queue_cb")
+                    if callable(cb_q):
+                        cb_q()
+                    ok, info_msg = await send_channel_post(
+                        get_client(),
+                        task["channel_id"],
+                        task.get("clip_path", ""),
+                        task.get("caption", ""),
+                    )
                     task["status"] = "done" if ok else "failed"
                     task["result"] = info_msg
                     changed = True
@@ -761,27 +795,31 @@ async def main(page: ft.Page):
                 changed = True
         if changed:
             save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+            cb_q = st.get("on_chan_queue_cb")
+            if callable(cb_q):
+                cb_q()
 
     async def sync_clock(c, force: bool = False):
         if not clock_cfg.get("enabled"): return
+        cli = get_client()
         now_m = datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M")
         if (not force and st["last_clock_min"] == now_m) or clk_lock.locked(): return
         async with clk_lock:
             for att in (1, 2):
                 try:
-                    await verify_alive(c)
+                    await verify_alive(cli)
                     if not clock_cfg.get("base_first"):
-                        me = await asyncio.wait_for(c.get_me(), timeout=7.0)
+                        me = await asyncio.wait_for(cli.get_me(), timeout=7.0)
                         clock_cfg["base_first"], clock_cfg["base_last"] = strip_clock(getattr(me, "first_name", "") or ""), strip_clock(getattr(me, "last_name", "") or "")
                         save_json(CLOCK_CFG_FILE, clock_cfg)
                     clk, sep, bf, bl = format_clock(clock_cfg.get("style", "bold")), clock_cfg.get("sep", "|"), clock_cfg.get("base_first", ""), clock_cfg.get("base_last", "")
                     nf, nl = (bf, f"{bl} {sep} {clk}".strip() if bl else clk) if clock_cfg.get("target_field") == "last" else (f"{bf} {sep} {clk}".strip() if bf else clk, bl)
-                    await apply_profile_name(c, nf, nl)
-                    st["last_clock_min"], st["last_clock_sync_str"], st["last_net_ok"] = now_m, datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M:%S"), time.monotonic()
-                    log(f"⏰ ساعت آپدیت شد: {nf} {nl}".strip(), RED_LIGHT); return
+                    await apply_profile_name(cli, nf, nl)
+                    st["last_clock_min"], st["last_clock_sync_str"] = now_m, datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M:%S")
+                    log(f"⏰ ساعت آپدیت شد: {nf} {nl}".strip(), "#10B981"); return
                 except Exception as ex:
-                    if att == 1 and not (st["turbo_running"] or st["multi_running"] or st["kick_running"]): await ensure_online(c, True)
-                    else: log(f"خطای ساعت: {ex}", RED_NEON)
+                    if att == 2: log(f"خطای ساعت: {ex}", RED_NEON)
+                    else: await ensure_online(cli, True)
 
     async def start_bg(c):
         if st["bg_started"]: return
@@ -789,17 +827,20 @@ async def main(page: ft.Page):
         async def _tick(r, w):
             try: await asyncio.wait_for(r.read(256), timeout=1.0); w.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"); await w.drain(); w.close()
             except Exception: pass
-            if clock_cfg.get("enabled"): asyncio.create_task(sync_clock(c, False))
-            asyncio.create_task(process_channel_schedules(c))
+            if clock_cfg.get("enabled"): asyncio.create_task(sync_clock(get_client(), False))
+            asyncio.create_task(process_channel_schedules(get_client()))
         try: await asyncio.start_server(_tick, "127.0.0.1", 48392)
         except Exception: pass
         async def _loop():
             while st["client"] is not None:
                 try:
-                    if clock_cfg.get("enabled"): await sync_clock(c, False)
-                    await process_channel_schedules(c)
-                except Exception: pass
-                await asyncio.sleep(5.0)
+                    cli_now = get_client()
+                    if clock_cfg.get("enabled"):
+                        await sync_clock(cli_now, False)
+                    await process_channel_schedules(cli_now)
+                except Exception:
+                    pass
+                await asyncio.sleep(3.0)
         asyncio.create_task(_loop())
 
     def show_update(msg: str, url: str):
@@ -1273,6 +1314,25 @@ async def main(page: ft.Page):
                 draw_channels()
                 safe_up()
 
+            async def _send_now_task(e, idx: int):
+                if 0 <= idx < len(st["chan_tasks"]):
+                    tk_item = st["chan_tasks"][idx]
+                    tk_item["status"] = "running"
+                    draw_queue()
+                    safe_up()
+                    ok, info_msg = await send_channel_post(
+                        get_client(),
+                        tk_item["channel_id"],
+                        tk_item.get("clip_path", ""),
+                        tk_item.get("caption", ""),
+                    )
+                    tk_item["status"] = "done" if ok else "failed"
+                    tk_item["result"] = info_msg
+                    save_json(CHAN_SCHED_FILE, st["chan_tasks"])
+                    c_stat.value, c_stat.color = info_msg, "#10B981" if ok else RED_NEON
+                    draw_queue()
+                    safe_up()
+
             def draw_queue():
                 q_col.controls.clear()
                 if not st["chan_tasks"]:
@@ -1280,10 +1340,20 @@ async def main(page: ft.Page):
                     return
                 for idx, tk_item in enumerate(st["chan_tasks"]):
                     stt = tk_item.get("status", "pending")
-                    badge = "✅ منتشر شد" if stt == "done" else ("❌ خطا" if stt == "failed" else "⏳ در صف")
-                    b_col = "#10B981" if stt == "done" else (RED_NEON if stt == "failed" else "#F59E0B")
+                    if stt == "done":
+                        badge, b_col = "✅ منتشر شد", "#10B981"
+                    elif stt == "failed":
+                        badge, b_col = f"❌ {tk_item.get('result', 'خطا')}", RED_NEON
+                    elif stt == "running":
+                        badge, b_col = "⏳ در حال انتشار...", "#38BDF8"
+                    else:
+                        badge, b_col = "⏳ در صف انتشار", "#F59E0B"
                     has_clip = "🎬 کلیپ + " if tk_item.get("clip_path") else "📝 "
                     del_b, _ = make_btn("حذف", bind_async(_del_task, idx), color=RED_NEON, kind="text")
+                    act_btns = [del_b]
+                    if stt in ("pending", "failed"):
+                        now_b, _ = make_btn("🚀 ارسال فوری", bind_async(_send_now_task, idx), color="#10B981", kind="text")
+                        act_btns.insert(0, now_b)
                     q_col.controls.append(ft.Container(
                         padding=ft.Padding.all(8),
                         border_radius=ft.BorderRadius.all(8),
@@ -1294,7 +1364,7 @@ async def main(page: ft.Page):
                                 ft.Text(f"{badge} | 📢 {tk_item.get('channel_title', '')} | 🕒 {tk_item.get('when_str', '')}", size=11, color=b_col, weight=ft.FontWeight.BOLD),
                                 ft.Text(f"{has_clip}{(tk_item.get('caption') or 'بدون متن')[:45]}", size=12, color=TEXT_WHITE, max_lines=1),
                             ]),
-                            del_b,
+                            ft.Row(spacing=2, controls=act_btns),
                         ]),
                     ))
 
@@ -1370,6 +1440,7 @@ async def main(page: ft.Page):
                 c_stat.value, c_stat.color = "✅ لیست کانال‌ها بروزرسانی شد.", "#10B981"; safe_up()
 
             st["on_dlg_cb"] = lambda: (draw_channels(), safe_up())
+            st["on_chan_queue_cb"] = lambda: (draw_queue(), safe_up())
             rch_b, _ = make_btn("🔄 بروزرسانی کانال‌ها", _rel_chans, height=36, expand=True)
             pf_b, _ = make_btn("🎬 انتخاب کلیپ / ویدیو", _pick_file, bgcolor=RED_DARK, height=38, expand=True)
             cf_b, _ = make_btn("✖️ حذف کلیپ", _clr_clip, color=RED_NEON, kind="text")
@@ -1851,7 +1922,7 @@ async def main(page: ft.Page):
                     bot_uname = str(getattr(bot_me, "username", "") or "").strip().lstrip("@").lower()
                     bot_fname = str(getattr(bot_me, "first_name", "") or "").strip()
 
-                    m_hash = re.search(r"(?:joinchat/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", inv_link)
+                    m_hash = re.search(r"(?:joinchat/|joingroup/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", inv_link)
                     pure_hash = m_hash.group(1) if m_hash else inv_link.rstrip("/").split("/")[-1].lstrip("+")
                     candidates = list(dict.fromkeys([
                         pure_hash,
@@ -2571,7 +2642,7 @@ async def main(page: ft.Page):
                 clean_url = m_url.group(0).strip() if m_url else s
                 clean_hash = ""
                 if clean_url:
-                    mh = re.search(r"(?:joinchat/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", clean_url)
+                    mh = re.search(r"(?:joinchat/|joingroup/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", clean_url)
                     clean_hash = mh.group(1) if mh else clean_url.rstrip("/").split("/")[-1].split("?")[0].lstrip("+")
 
                 cands = list(dict.fromkeys([
@@ -2608,7 +2679,9 @@ async def main(page: ft.Page):
                 return False
 
             async def _relay_msg_from_main_to_fwd(src_cid: str, msg_id) -> tuple[str, int]:
-                # انتقال یک‌باره پیام از پی‌وی یا چت خصوصی اکانت اصلی به اکانت فوروارد تا اکانت فوروارد بتواند آن را فوروارد کند
+                from splusthon.tl.functions.contacts import ImportContactsRequest
+                from splusthon.tl.types import InputPhoneContact
+
                 main_cli = get_client()
                 await ensure_online(main_cli, False)
                 me_main = await asyncio.wait_for(main_cli.get_me(), timeout=6.0)
@@ -2620,29 +2693,55 @@ async def main(page: ft.Page):
                     me_f = await asyncio.wait_for(fc.get_me(), timeout=6.0)
                     f_uid = str(getattr(me_f, "id", "") or "").strip()
                     f_uname = str(getattr(me_f, "username", "") or "").strip().lstrip("@")
+                    f_phone = str(getattr(me_f, "phone", "") or "989919382149").strip()
+                    if not f_phone.startswith("+"):
+                        f_phone = "+" + f_phone
 
                     fwd_peer_on_main = None
-                    if f_uname:
+                    try:
+                        imp_r = await asyncio.wait_for(
+                            main_cli(ImportContactsRequest([InputPhoneContact(client_id=0, phone=f_phone, first_name="V3X", last_name="Fwd")])),
+                            timeout=6.0,
+                        )
+                        users_imp = getattr(imp_r, "users", None) or []
+                        if users_imp:
+                            fwd_peer_on_main = await main_cli.get_input_entity(users_imp[0])
+                    except Exception:
+                        pass
+
+                    if fwd_peer_on_main is None and f_uname:
                         try:
-                            fwd_peer_on_main = await asyncio.wait_for(main_cli.get_entity(f"@{f_uname}"), timeout=5.0)
+                            fwd_peer_on_main = await asyncio.wait_for(main_cli.get_input_entity(f"@{f_uname}"), timeout=5.0)
                         except Exception:
                             pass
                     if fwd_peer_on_main is None and f_uid:
-                        fwd_peer_on_main = int(f_uid) if f_uid.isdigit() else f_uid
+                        try:
+                            fwd_peer_on_main = await asyncio.wait_for(main_cli.get_input_entity(int(f_uid)), timeout=5.0)
+                        except Exception:
+                            fwd_peer_on_main = int(f_uid) if f_uid.isdigit() else f_uid
 
                     info = st["dialog_entities"].get(src_cid, {})
                     src_peer_main = info.get("input") or info.get("entity") or (int(src_cid) if src_cid.lstrip("-").isdigit() else src_cid)
                     mid_i = int(msg_id) if str(msg_id).isdigit() else msg_id
 
-                    sent_res = await asyncio.wait_for(main_cli.forward_messages(fwd_peer_on_main, mid_i, src_peer_main), timeout=8.0)
-                    rel_mid = getattr(sent_res, "id", None)
-                    if rel_mid is None and isinstance(sent_res, list) and sent_res:
-                        rel_mid = getattr(sent_res[0], "id", None)
-                    if rel_mid is None:
-                        await asyncio.sleep(0.8)
-                        recent_pv = await to_list(fc.get_messages(int(main_uid) if main_uid.isdigit() else main_uid, limit=3), timeout=6.0)
-                        if recent_pv:
-                            rel_mid = getattr(recent_pv[0], "id", None)
+                    try:
+                        await asyncio.wait_for(main_cli.forward_messages(fwd_peer_on_main, mid_i, src_peer_main), timeout=8.0)
+                    except Exception:
+                        orig_list = await to_list(main_cli.get_messages(src_peer_main, ids=[mid_i]), timeout=6.0)
+                        if orig_list and orig_list[0] is not None:
+                            await asyncio.wait_for(main_cli.send_message(fwd_peer_on_main, orig_list[0]), timeout=8.0)
+
+                    await asyncio.sleep(1.0)
+                    main_peer_on_fc = None
+                    async for d in fc.iter_dialogs(limit=15):
+                        if str(getattr(d, "id", "")) == main_uid:
+                            main_peer_on_fc = getattr(d, "input_entity", None) or getattr(d, "entity", None)
+                            break
+                    if main_peer_on_fc is None:
+                        main_peer_on_fc = int(main_uid) if main_uid.isdigit() else main_uid
+
+                    recent_pv = await to_list(fc.get_messages(main_peer_on_fc, limit=3), timeout=6.0)
+                    rel_mid = getattr(recent_pv[0], "id", None) if recent_pv else None
                     return main_uid, rel_mid
                 finally:
                     try:
@@ -2776,7 +2875,7 @@ async def main(page: ft.Page):
                     link, uname = await _get_main_source_details(cid_str)
 
                 rel_uid, rel_mid = "", None
-                if kind in ("pv", "user") or (not link and not uname):
+                if True:
                     try:
                         rel_uid, rel_mid = await _relay_msg_from_main_to_fwd(cid_str, msg_item["id"])
                     except Exception:
