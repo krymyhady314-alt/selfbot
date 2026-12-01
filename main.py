@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.7.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "4.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -51,6 +51,74 @@ def boost_sqlite_session(client=None, base_path: str = SESSION_PATH):
                 con = sqlite3.connect(os.path.join(STORAGE_DIR, fn), timeout=1.0)
                 con.execute("PRAGMA journal_mode=WAL;"); con.execute("PRAGMA synchronous=OFF;"); con.close()
             except Exception: pass
+
+import logging
+import asyncio, os, re, time, random, json
+from collections import defaultdict, deque
+from splusthon.tl.types import ChannelParticipantsAdmins, MessageEntityMentionName, InputMessageEntityMentionName, InputUser, ChannelParticipantAdmin, ChannelParticipantCreator, ChatParticipantAdmin, ChatParticipantCreator
+from splusthon.tl.functions.users import GetFullUserRequest
+from splusthon.tl.functions.channels import GetParticipantRequest
+from splusthon.tl.functions.messages import UpdatePinnedMessageRequest, GetFullChatRequest, DeleteHistoryRequest
+import urllib.request
+import urllib.parse
+import tempfile
+import shutil
+import subprocess
+import hashlib
+import math
+from splusthon.tl.functions.upload import SaveFilePartRequest
+from splusthon.tl.functions.help import GetConfigRequest
+from splusthon.tl.functions.messages import SendMediaRequest
+from splusthon.tl.types import InputFile, InputMediaUploadedDocument, DocumentAttributeAudio
+from splusthon.network import MTProtoSender
+import edge_tts
+from gtts import gTTS
+
+async def _upload_to_file_server(client, file_path):
+    file_size = os.path.getsize(file_path)
+    part_size = 512 * 1024
+    total_parts = math.ceil(file_size / part_size)
+    file_id = random.randint(1, 2 ** 62 - 1)
+    file_name = os.path.basename(file_path)
+    with open(file_path, 'rb') as f:
+        chunks = [f.read(part_size) for _ in range(total_parts)]
+    file_dcs = await _get_soroush_file_dcs(client)
+    last_err = None
+    for dc in file_dcs:
+        dc_id = int(getattr(dc, 'id', 2))
+        try:
+            sender = await client._borrow_exported_sender(dc_id)
+            try:
+                for idx, chunk in enumerate(chunks):
+                    await sender.send(SaveFilePartRequest(file_id=file_id, file_part=idx, bytes=chunk))
+                return InputFile(id=file_id, parts=total_parts, name=file_name, md5_checksum='')
+            finally:
+                try:
+                    await client._return_exported_sender(sender)
+                except Exception:
+                    pass
+        except Exception as e:
+            last_err = e
+        direct_sender = None
+        try:
+            direct_sender = MTProtoSender(client.session.auth_key, loggers=client._log)
+            conn = client._connection(dc.ip_address, dc.port, dc_id, loggers=client._log, proxy=getattr(client, '_proxy', None))
+            await direct_sender.connect(conn)
+            for idx, chunk in enumerate(chunks):
+                await direct_sender.send(SaveFilePartRequest(file_id=file_id, file_part=idx, bytes=chunk))
+            return InputFile(id=file_id, parts=total_parts, name=file_name, md5_checksum='')
+        except Exception as e:
+            last_err = e
+        finally:
+            if direct_sender:
+                try:
+                    await direct_sender.disconnect()
+                except Exception:
+                    pass
+    raise RuntimeError(f'آپلود روی سرور فایل انجام نشد: {last_err}')
+
+async def _v3x_direct_upload(cli, file_path: str):
+    return await _upload_to_file_server(cli, file_path)
 
 def load_json(path: str, default):
     try:
@@ -751,11 +819,8 @@ async def main(page: ft.Page):
         for attempt in (1, 2):
             try:
                 if file_path and os.path.exists(file_path):
-                    sfile = getattr(cli, "send_file", None) or getattr(cli, "send_media", None)
-                    if callable(sfile):
-                        r = sfile(bot_inp, file_path)
-                        if inspect.isawaitable(r):
-                            await asyncio.wait_for(r, timeout=30.0)
+                    up_media = await asyncio.wait_for(_v3x_direct_upload(cli, file_path), timeout=45.0)
+                    await asyncio.wait_for(cli.send_file(bot_inp, up_media), timeout=15.0)
                 elif forward_from is not None and forward_mid is not None:
                     try:
                         await asyncio.wait_for(cli.forward_messages(bot_inp, forward_mid, forward_from), timeout=6.0)
@@ -837,29 +902,30 @@ async def main(page: ft.Page):
             murl = (media_url or "").strip()
             last_err = "خطا در ارتباط با کانال"
 
+            uploaded_input = None
+            if cp and os.path.exists(cp):
+                try:
+                    uploaded_input = await asyncio.wait_for(_v3x_direct_upload(cli, cp), timeout=45.0)
+                except Exception as e_up:
+                    return False, f"خطا در آپلود رسانه: {e_up}"
+
             for peer in cands[:3]:
                 if peer is None:
                     continue
-                if cp and os.path.exists(cp):
-                    sfile = getattr(cli, "send_file", None) or getattr(cli, "send_media", None)
-                    if callable(sfile):
+                if uploaded_input is not None:
+                    try:
+                        await asyncio.wait_for(cli.send_file(peer, uploaded_input, caption=cap), timeout=15.0)
+                        return True, "کلیپ/عکس و متن در کانال منتشر شد ✅"
+                    except TypeError:
                         try:
-                            r = sfile(peer, cp, caption=cap)
-                            if inspect.isawaitable(r):
-                                await asyncio.wait_for(r, timeout=25.0)
-                            return True, "کلیپ و متن در کانال منتشر شد ✅"
-                        except TypeError:
-                            try:
-                                r = sfile(peer, cp)
-                                if inspect.isawaitable(r):
-                                    await asyncio.wait_for(r, timeout=25.0)
-                                if cap:
-                                    await asyncio.wait_for(cli.send_message(peer, cap), timeout=8.0)
-                                return True, "کلیپ و متن در کانال منتشر شد ✅"
-                            except Exception as e_f:
-                                last_err = str(e_f)
+                            await asyncio.wait_for(cli.send_file(peer, uploaded_input), timeout=15.0)
+                            if cap:
+                                await asyncio.wait_for(cli.send_message(peer, cap), timeout=8.0)
+                            return True, "کلیپ/عکس و متن در کانال منتشر شد ✅"
                         except Exception as e_f:
                             last_err = str(e_f)
+                    except Exception as e_f:
+                        last_err = str(e_f)
                 elif murl or cap:
                     full_txt = f"{cap}\n{murl}".strip() if (cap and murl) else (murl or cap)
                     try:
