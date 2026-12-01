@@ -1409,7 +1409,864 @@ async def main(page: ft.Page):
             ])
 
         # ==========================================
-        # تب ۵: بات مدیریت گپ (عضویت با تایید + خروج خودکار پس از پایان لایسنس)
+        # تب ۵: بات مدیریت گپ (عضویت خودکار اکانت بات در گپ خصوصی با لینک + ادمین خودکار با تگ bot)
+        # ==========================================
+        def build_group_bot():
+            GBOT_SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_gbot_locked")
+            GBOT_META_FILE = os.path.join(STORAGE_DIR, "v3x_gbot_meta.json")
+            gbot_meta = load_json(GBOT_META_FILE, {"locked": False, "phone": "", "bot_title": "", "bot_username": "", "bot_uid": ""})
+
+            def _check_gbot_locked() -> bool:
+                return bool(gbot_meta.get("locked")) and any(
+                    f.startswith(os.path.basename(GBOT_SESSION_PATH)) for f in os.listdir(STORAGE_DIR)
+                )
+
+            def _parse_private_invite(raw_link: str) -> tuple[str, str]:
+                s = (raw_link or "").strip()
+                m_url = re.search(r"https?://[^\s]+", s)
+                url = m_url.group(0).strip() if m_url else s
+                m_hash = re.search(r"(?:joinchat/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", url)
+                if m_hash:
+                    return url, m_hash.group(1)
+                tail = url.rstrip("/").split("/")[-1].split("?")[0].lstrip("+")
+                return url, tail
+
+            is_gb_locked = _check_gbot_locked()
+            st.setdefault("gbot_setup_client", None)
+            st.setdefault("gbot_setup_phone", "")
+            st.setdefault("gbot_setup_hash", None)
+            st.setdefault("gbot_setup_otp", False)
+            st.setdefault("gbot_setup_2fa", False)
+            st.setdefault("gbot_invite_link", "")
+
+            gb_pin_in = ft.TextField(
+                label="رمز مدیریت (برای ثبت یا تغییر اکانت بات گپ)",
+                password=True,
+                can_reveal_password=True,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+            )
+            gb_phone_in = ft.TextField(
+                label="شماره اکانت جداگانه بات گپ",
+                value=st["gbot_setup_phone"],
+                hint_text="0912... یا +1...",
+                keyboard_type=ft.KeyboardType.PHONE,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+            )
+            gb_code_in = ft.TextField(
+                label="کد تایید ورود اکانت بات",
+                hint_text="12345",
+                visible=st["gbot_setup_otp"],
+                keyboard_type=ft.KeyboardType.NUMBER,
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+            )
+            gb_pw_in = ft.TextField(
+                label="رمز دومرحله‌ای اکانت بات (در صورت داشتن)",
+                password=True,
+                can_reveal_password=True,
+                visible=st["gbot_setup_2fa"],
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_ACTIVE,
+            )
+            gb_setup_stat = ft.Text(
+                "شماره اکانت بات گپ را ثبت و قفل کنید تا خودش وارد گپ‌های خصوصی شود و ادمین گردد.",
+                size=11,
+                color=TEXT_MUTED,
+            )
+
+            async def _gb_send_otp(e):
+                if (gb_pin_in.value or "").strip() != ADMIN_LOCK_PIN:
+                    gb_setup_stat.value, gb_setup_stat.color = "❌ رمز مدیریت اشتباه است!", RED_NEON
+                    safe_up()
+                    return
+                fmts = normalize_phone_formats(gb_phone_in.value or "")
+                if not fmts:
+                    gb_setup_stat.value, gb_setup_stat.color = "❌ شماره معتبر وارد کنید.", RED_NEON
+                    safe_up()
+                    return
+                gb_setup_stat.value, gb_setup_stat.color = "⏳ در حال ارسال کد تایید به اکانت بات گپ...", "#F59E0B"
+                safe_up()
+                try:
+                    if st["gbot_setup_client"] is not None:
+                        try:
+                            await st["gbot_setup_client"].disconnect()
+                        except Exception:
+                            pass
+                    for fn in os.listdir(STORAGE_DIR):
+                        if fn.startswith(os.path.basename(GBOT_SESSION_PATH)):
+                            try:
+                                os.remove(os.path.join(STORAGE_DIR, fn))
+                            except Exception:
+                                pass
+                    gc = create_splus_client(GBOT_SESSION_PATH)
+                    await asyncio.wait_for(gc.connect(), timeout=12.0)
+                    res, used, last_ex = None, fmts[0], None
+                    for ph in fmts:
+                        try:
+                            res = await asyncio.wait_for(gc.send_code_request(ph), timeout=10.0)
+                            used = ph
+                            break
+                        except Exception as ex_p:
+                            last_ex = ex_p
+                    if res is None:
+                        raise last_ex or RuntimeError("ارسال کد تایید ناموفق بود")
+                    st.update({
+                        "gbot_setup_client": gc,
+                        "gbot_setup_phone": used,
+                        "gbot_setup_hash": getattr(res, "phone_code_hash", None),
+                        "gbot_setup_otp": True,
+                        "gbot_setup_2fa": False,
+                    })
+                    gb_code_in.visible = True
+                    gb_cf_b.visible = True
+                    gb_setup_stat.value, gb_setup_stat.color = "✅ کد تایید ارسال شد؛ کد را وارد و ثبت را بزنید.", "#10B981"
+                except Exception as ex:
+                    gb_setup_stat.value, gb_setup_stat.color = f"❌ خطا در ارسال کد: {ex}", RED_NEON
+                safe_up()
+
+            async def _gb_confirm_otp(e):
+                gc = st["gbot_setup_client"]
+                if gc is None:
+                    gb_setup_stat.value, gb_setup_stat.color = "❌ ابتدا ارسال کد تایید را بزنید.", RED_NEON
+                    safe_up()
+                    return
+                code = (gb_code_in.value or "").strip()
+                pwd = (gb_pw_in.value or "").strip()
+                gb_setup_stat.value, gb_setup_stat.color = "⏳ در حال ثبت و قفل اکانت بات گپ...", "#F59E0B"
+                safe_up()
+                try:
+                    if st["gbot_setup_2fa"]:
+                        await asyncio.wait_for(gc.sign_in(password=pwd), timeout=10.0)
+                    else:
+                        try:
+                            await asyncio.wait_for(
+                                gc.sign_in(phone=st["gbot_setup_phone"], code=code, phone_code_hash=st["gbot_setup_hash"])
+                                if st["gbot_setup_hash"] else gc.sign_in(st["gbot_setup_phone"], code),
+                                timeout=10.0,
+                            )
+                        except TypeError:
+                            await asyncio.wait_for(gc.sign_in(st["gbot_setup_phone"], code), timeout=10.0)
+
+                    boost_sqlite_session(gc, GBOT_SESSION_PATH)
+                    b_title, b_uname, b_uid = "اکانت بات گپ", "", ""
+                    try:
+                        me_b = await asyncio.wait_for(gc.get_me(), timeout=6.0)
+                        if me_b is not None:
+                            fn_b = getattr(me_b, "first_name", "") or ""
+                            ln_b = getattr(me_b, "last_name", "") or ""
+                            b_title = f"{fn_b} {ln_b}".strip() or "اکانت بات گپ"
+                            b_uname = str(getattr(me_b, "username", "") or "").strip().lstrip("@")
+                            b_uid = str(getattr(me_b, "id", "") or getattr(me_b, "guid", "") or "").strip()
+                    except Exception:
+                        pass
+
+                    gbot_meta.update({
+                        "locked": True,
+                        "phone": st["gbot_setup_phone"],
+                        "bot_title": b_title,
+                        "bot_username": b_uname,
+                        "bot_uid": b_uid,
+                    })
+                    save_json(GBOT_META_FILE, gbot_meta)
+                    if b_uname:
+                        grp_bot_cfg["bot_id"] = f"@{b_uname}"
+                        save_json(GRP_BOT_FILE, grp_bot_cfg)
+
+                    try:
+                        await gc.disconnect()
+                    except Exception:
+                        pass
+                    st.update({"gbot_setup_client": None, "gbot_setup_otp": False, "gbot_setup_2fa": False})
+                    gb_setup_box.visible = False
+                    gb_locked_badge.visible = True
+                    disp_u = f" (@{b_uname})" if b_uname else ""
+                    gb_locked_lbl.value = f"🔒 اکانت جداگانه بات گپ: {b_title}{disp_u} — متصل و قفل‌شده"
+                    gb_stat.value, gb_stat.color = "✅ اکانت بات گپ با موفقیت ثبت شد! حالا گپ را انتخاب و تایید کنید.", "#10B981"
+                    log(f"🛡️ اکانت جداگانه بات گپ ({b_title}) ثبت و قفل شد ✅", "#10B981")
+                except Exception as ex:
+                    if "password" in str(ex).lower() or "2fa" in str(ex).lower():
+                        st["gbot_setup_2fa"] = True
+                        gb_pw_in.visible = True
+                        gb_setup_stat.value, gb_setup_stat.color = "رمز دومرحله‌ای اکانت بات را وارد کنید.", "#F59E0B"
+                    else:
+                        gb_setup_stat.value, gb_setup_stat.color = f"❌ خطا در ورود: {ex}", RED_NEON
+                safe_up()
+
+            async def _gb_unlock_setup(e):
+                gb_setup_box.visible = True
+                gb_setup_stat.value, gb_setup_stat.color = "رمز مدیریت را بزنید و اکانت جدید را ثبت کنید.", "#F59E0B"
+                safe_up()
+
+            gb_otp_b, _ = make_btn("📲 ارسال کد تایید", _gb_send_otp, bgcolor=RED_DARK, height=38, expand=True)
+            gb_cf_b, _ = make_btn("🔒 ثبت و قفل اکانت بات", _gb_confirm_otp, bgcolor="#059669", height=38, expand=True)
+            gb_cf_b.visible = st["gbot_setup_otp"]
+
+            gb_setup_box = ft.Container(
+                visible=not is_gb_locked,
+                bgcolor=BG_CARD,
+                padding=12,
+                border_radius=ft.BorderRadius.all(12),
+                border=ft.Border.all(1.2, "#F59E0B"),
+                content=ft.Column(spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                    ft.Text("🔐 ثبت اکانت جداگانه بات مدیریت گپ", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                    gb_pin_in,
+                    gb_phone_in,
+                    gb_code_in,
+                    gb_pw_in,
+                    ft.Row(spacing=6, controls=[gb_otp_b, gb_cf_b]),
+                    gb_setup_stat,
+                ]),
+            )
+
+            init_u = f" (@{gbot_meta.get('bot_username')})" if gbot_meta.get("bot_username") else ""
+            init_t = gbot_meta.get("bot_title") or "اکانت بات گپ"
+            gb_locked_lbl = ft.Text(
+                f"🔒 اکانت جداگانه بات گپ: {init_t}{init_u} — متصل و قفل‌شده",
+                size=12,
+                weight=ft.FontWeight.BOLD,
+                color="#10B981",
+                expand=True,
+            )
+            gb_chg_b, _ = make_btn("تغییر اکانت", _gb_unlock_setup, color="#F59E0B", kind="text")
+            gb_locked_badge = ft.Container(
+                visible=is_gb_locked,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                border_radius=ft.BorderRadius.all(10),
+                bgcolor="#0C1F1A",
+                border=ft.Border.all(1.2, "#10B981"),
+                content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[gb_locked_lbl, gb_chg_b]),
+            )
+
+            gb_col = ft.Column(spacing=5, height=135, scroll=ft.ScrollMode.AUTO)
+            gb_link_in = ft.TextField(
+                label="لینک دعوت گپ خصوصی (خودکار دریافت می‌شود)",
+                value=st.get("gbot_invite_link", ""),
+                hint_text="https://splus.ir/joing/...",
+                text_align=ft.TextAlign.LEFT,
+                bgcolor=BG_INPUT,
+                border_color=BORDER_CRIMSON,
+                on_change=lambda e: st.update({"gbot_invite_link": (e.control.value or "").strip()}),
+            )
+            sel_gb_lbl = ft.Text(
+                f"🛡️ گپ انتخاب‌شده: {st['gbot_target_title']} ({st['gbot_target_id']})" if st["gbot_target_id"] else "⚠️ گپ مورد نظر را از لیست زیر انتخاب کنید",
+                size=12, color="#10B981" if st["gbot_target_id"] else "#F59E0B", weight=ft.FontWeight.W_600,
+            )
+            gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
+            act_col = ft.Column(spacing=5)
+
+            async def _fetch_any_invite_link(cli, raw_cid: str, peers: list) -> str:
+                # ۱. استفاده مستقیم از تابع بومی get_export_invite_link در خود فایل main.py
+                try:
+                    res = await get_export_invite_link(cli, peers)
+                    if res and "http" in str(res):
+                        return str(res).strip()
+                except Exception:
+                    pass
+
+                info = st["dialog_entities"].get(raw_cid, {})
+                for obj in [info.get("entity"), info.get("input")] + list(peers):
+                    if obj is None or isinstance(obj, (int, str)):
+                        continue
+                    for attr in ("invite_link", "link", "join_link"):
+                        val = getattr(obj, attr, None)
+                        if isinstance(val, str) and "http" in val:
+                            return val.strip()
+
+                # ۲. دریافت لینک خصوصی از اطلاعات کامل چت (GetFullChannelRequest / GetFullChatRequest)
+                for mp in ("splusthon.tl.functions.channels", "splusthon.functions.channels", "splusthon.tl.functions.messages", "splusthon.functions.messages"):
+                    try:
+                        mod = importlib.import_module(mp)
+                        for req_n in ("GetFullChannelRequest", "GetFullChatRequest"):
+                            req_c = getattr(mod, req_n, None)
+                            if req_c:
+                                for p in peers[:2]:
+                                    try:
+                                        full_res = await asyncio.wait_for(cli(req_c(p)), timeout=5.0)
+                                        fc_obj = getattr(full_res, "full_chat", None)
+                                        exp_inv = getattr(fc_obj, "exported_invite", None)
+                                        lk = getattr(exp_inv, "link", None)
+                                        if isinstance(lk, str) and "http" in lk:
+                                            return lk.strip()
+                                    except Exception:
+                                        pass
+                    except Exception:
+                        pass
+
+                # ۳. ساخت یا دریافت لینک دعوت با ExportChatInviteRequest
+                for mp in ("splusthon.tl.functions.messages", "splusthon.functions.messages"):
+                    try:
+                        req = getattr(importlib.import_module(mp), "ExportChatInviteRequest", None)
+                        if req:
+                            for p in peers[:2]:
+                                for call_fn in (lambda: cli(req(p)), lambda: cli(req(peer=p))):
+                                    try:
+                                        r = await asyncio.wait_for(call_fn(), timeout=5.0)
+                                        for attr in ("link", "invite_link"):
+                                            v = getattr(r, attr, None)
+                                            if isinstance(v, str) and "http" in v:
+                                                return v.strip()
+                                    except Exception:
+                                        pass
+                    except Exception:
+                        pass
+
+                # ۴. جستجو بین متدهای کلاینت splusthon
+                mnames = [
+                    "export_chat_invite_link", "get_chat_invite_link",
+                    "create_chat_invite_link", "get_invite_link", "export_invite"
+                ]
+                for mn in dir(cli):
+                    if not mn.startswith("_") and ("invite" in mn.lower() or "link" in mn.lower()) and mn not in mnames:
+                        mnames.append(mn)
+
+                for p in peers[:3]:
+                    for mn in mnames:
+                        fn = getattr(cli, mn, None)
+                        if callable(fn):
+                            try:
+                                r = fn(p)
+                                if inspect.isawaitable(r):
+                                    r = await asyncio.wait_for(r, timeout=5.0)
+                                if isinstance(r, str) and "http" in r:
+                                    return r.strip()
+                                for attr in ("link", "invite_link", "url"):
+                                    v = getattr(r, attr, None) if not isinstance(r, dict) else r.get(attr)
+                                    if isinstance(v, str) and "http" in v:
+                                        return v.strip()
+                            except Exception:
+                                continue
+
+                for obj in [info.get("entity"), info.get("input")] + list(peers):
+                    if obj is not None and not isinstance(obj, (int, str)):
+                        uname = getattr(obj, "username", None)
+                        if isinstance(uname, str) and uname.strip():
+                            return f"https://splus.ir/{uname.strip().lstrip('@')}"
+                return ""
+
+            async def _is_gbot_in_group(gbc, raw_cid: str) -> bool:
+                target_s = str(raw_cid).strip()
+                target_abs = target_s.lstrip("-")
+                for attempt in range(2):
+                    if attempt > 0:
+                        await asyncio.sleep(0.8)
+                    try:
+                        dlgs = await get_dialogs_list(gbc, 150)
+                        for d in dlgs:
+                            ent = getattr(d, "entity", None)
+                            did_d = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None)
+                            if did_d is not None:
+                                ds = str(did_d).strip()
+                                if ds == target_s or (target_abs and ds.lstrip("-") == target_abs):
+                                    return True
+                    except Exception:
+                        pass
+                    # بررسی مستقیم انتیتی گپ در کلاینت بات (برای زمانی که لیست گفتگوها هنوز کش است)
+                    try:
+                        p_num = int(target_s) if target_s.lstrip("-").isdigit() else target_s
+                        for gmn in ("get_entity", "get_chat", "get_messages"):
+                            gfn = getattr(gbc, gmn, None)
+                            if callable(gfn):
+                                try:
+                                    gr = gfn(p_num, limit=1) if gmn == "get_messages" else gfn(p_num)
+                                    if inspect.isawaitable(gr):
+                                        gr = await asyncio.wait_for(gr, timeout=4.0)
+                                    if gr is not None:
+                                        return True
+                                except Exception:
+                                    continue
+                    except Exception:
+                        pass
+                return False
+
+            async def _join_private_group_self(gbc, link: str, raw_cid: str) -> tuple[bool, str]:
+                clean_url, clean_hash = _parse_private_invite(link)
+                last_err = ""
+                if not clean_url and not clean_hash:
+                    return False, "لینک دعوت گپ خصوصی خالی است"
+
+                # ساخت انواع فرمت‌های لینک خصوصی سروش پلاس
+                url_variants = []
+                if clean_url:
+                    url_variants.append(clean_url)
+                    if "sapp.ir/" in clean_url:
+                        url_variants.append(clean_url.replace("sapp.ir/", "splus.ir/"))
+                    elif "splus.ir/" in clean_url:
+                        url_variants.append(clean_url.replace("splus.ir/", "sapp.ir/"))
+                if clean_hash:
+                    url_variants.extend([
+                        f"https://splus.ir/joing/{clean_hash}",
+                        f"https://splus.ir/joinchat/{clean_hash}",
+                        f"https://splus.ir/+{clean_hash}",
+                    ])
+
+                seen_u = set()
+                uniq_urls = [u for u in url_variants if u and not (u in seen_u or seen_u.add(u))]
+                hash_variants = [x for x in (clean_hash, f"+{clean_hash}" if clean_hash else "") if x]
+
+                # ۱. بررسی و عضویت مستقیم با هش لینک خصوصی در لایه TL
+                if clean_hash:
+                    for mp in ("splusthon.tl.functions.messages", "splusthon.functions.messages"):
+                        try:
+                            mod = importlib.import_module(mp)
+                            chk_cls = getattr(mod, "CheckChatInviteRequest", None)
+                            if chk_cls:
+                                try:
+                                    chk_res = await asyncio.wait_for(gbc(chk_cls(clean_hash)), timeout=5.0)
+                                    if "already" in type(chk_res).__name__.lower():
+                                        return True, ""
+                                except Exception:
+                                    pass
+                            imp_cls = getattr(mod, "ImportChatInviteRequest", None)
+                            if imp_cls:
+                                for call_fn in (lambda: gbc(imp_cls(clean_hash)), lambda: gbc(imp_cls(hash=clean_hash))):
+                                    try:
+                                        await asyncio.wait_for(call_fn(), timeout=8.0)
+                                        if await _is_gbot_in_group(gbc, raw_cid):
+                                            return True, ""
+                                    except Exception as e:
+                                        es = str(e)
+                                        if any(k in es.lower() for k in ("already", "participant", "عضو")):
+                                            return True, ""
+                                        last_err = es
+                        except Exception:
+                            continue
+
+                # ۲. تلاش با تمام متدهای عضویت روی کلاینت بات و کلاینت داخلی آن (با لینک کامل و هش)
+                client_objs = [gbc]
+                for sub_attr in ("client", "_client", "api", "raw"):
+                    sub = getattr(gbc, sub_attr, None)
+                    if sub is not None and sub not in client_objs:
+                        client_objs.append(sub)
+
+                priority_names = [
+                    "join_chat", "join_group", "join_by_link", "import_chat_invite",
+                    "accept_invite", "join_invite_link", "join_channel", "join"
+                ]
+                for c_obj in client_objs:
+                    mnames = list(priority_names)
+                    for name in dir(c_obj):
+                        if not name.startswith("_") and any(w in name.lower() for w in ("join", "invite")) and name not in mnames:
+                            mnames.append(name)
+
+                    for mn in mnames:
+                        fn = getattr(c_obj, mn, None)
+                        if not callable(fn):
+                            continue
+                        try:
+                            sig = inspect.signature(fn)
+                            p_names = [p for p in sig.parameters if p != "self"]
+                        except Exception:
+                            p_names = []
+
+                        # الف) فراخوانی با آرگومان مکانی (لینک کامل خصوصی سپس هش خالص)
+                        for arg in uniq_urls + hash_variants:
+                            try:
+                                r = fn(arg)
+                                if inspect.isawaitable(r):
+                                    await asyncio.wait_for(r, timeout=8.0)
+                                if await _is_gbot_in_group(gbc, raw_cid):
+                                    return True, ""
+                            except Exception as e:
+                                es = str(e)
+                                if any(k in es.lower() for k in ("already", "participant", "عضو")):
+                                    return True, ""
+                                if not isinstance(e, TypeError):
+                                    last_err = f"{mn}: {es}"
+
+                        # ب) فراخوانی با آرگومان کلیدی بر اساس امضای دقیق متد
+                        for pname in p_names:
+                            val = clean_hash if "hash" in pname.lower() else (uniq_urls[0] if uniq_urls else clean_hash)
+                            if not val:
+                                continue
+                            try:
+                                r = fn(**{pname: val})
+                                if inspect.isawaitable(r):
+                                    await asyncio.wait_for(r, timeout=8.0)
+                                if await _is_gbot_in_group(gbc, raw_cid):
+                                    return True, ""
+                            except Exception as e:
+                                es = str(e)
+                                if any(k in es.lower() for k in ("already", "participant", "عضو")):
+                                    return True, ""
+                                if not isinstance(e, TypeError):
+                                    last_err = f"{mn}: {es}"
+
+                return await _is_gbot_in_group(gbc, raw_cid), last_err
+
+            async def _find_bot_member_on_main(cli, peers: list) -> list:
+                cands = []
+                seen = set()
+
+                def _push(u):
+                    if u is None:
+                        return
+                    k = id(u) if not isinstance(u, (int, str)) else f"v:{u}"
+                    if k not in seen:
+                        seen.add(k)
+                        cands.append(u)
+
+                b_phone = str(gbot_meta.get("phone") or "").strip()
+                b_uname = str(gbot_meta.get("bot_username") or "").strip().lstrip("@").lower()
+                b_uid = str(gbot_meta.get("bot_uid") or "").strip()
+
+                for p in peers[:2]:
+                    for pmn in ("get_participants", "get_chat_members", "iter_participants"):
+                        pfn = getattr(cli, pmn, None)
+                        if callable(pfn):
+                            try:
+                                plist = await to_list(pfn(p), timeout=7.0)
+                                for m in plist:
+                                    u_obj = getattr(m, "user", None) or m
+                                    muid = str(getattr(u_obj, "id", "") or getattr(u_obj, "guid", "") or "").strip()
+                                    muname = str(getattr(u_obj, "username", "") or "").strip().lstrip("@").lower()
+                                    mphone = str(getattr(u_obj, "phone", "") or "").strip()
+                                    if (b_uid and muid == b_uid) or (b_uname and muname == b_uname) or (b_phone and mphone and b_phone[-9:] in mphone):
+                                        _push(u_obj)
+                                        break
+                            except Exception:
+                                continue
+                    if cands:
+                        break
+
+                for ident in ([f"@{b_uname}", b_uname] if b_uname else []) + ([int(b_uid) if b_uid.lstrip("-").isdigit() else b_uid] if b_uid else []):
+                    try:
+                        ent = await resolve_peer(cli, str(ident))
+                        _push(ent)
+                    except Exception:
+                        pass
+                    _push(ident)
+
+                return cands
+
+            async def _promote_bot_full_admin(cli, peers: list, bot_cands: list, title_tag: str = "bot") -> tuple[bool, str]:
+                last_err = ""
+                rights_obj = None
+                for tp in ("splusthon.tl.types", "splusthon.types"):
+                    try:
+                        t_mod = importlib.import_module(tp)
+                        car_cls = getattr(t_mod, "ChatAdminRights", None)
+                        if car_cls:
+                            sig = inspect.signature(car_cls.__init__)
+                            kw = {}
+                            for pname, _ in sig.parameters.items():
+                                if pname == "self":
+                                    continue
+                                kw[pname] = False if pname == "anonymous" else True
+                            rights_obj = car_cls(**kw)
+                            break
+                    except Exception:
+                        pass
+
+                if rights_obj is not None:
+                    for mp in ("splusthon.tl.functions.channels", "splusthon.functions.channels", "splusthon.tl.functions.messages", "splusthon.functions.messages"):
+                        try:
+                            mod = importlib.import_module(mp)
+                            ear = getattr(mod, "EditAdminRequest", None)
+                            if ear:
+                                for p in peers[:2]:
+                                    for bu in bot_cands[:4]:
+                                        try:
+                                            await asyncio.wait_for(cli(ear(channel=p, user_id=bu, admin_rights=rights_obj, rank=title_tag)), timeout=7.0)
+                                            return True, ""
+                                        except Exception as e:
+                                            last_err = str(e)
+                        except Exception:
+                            continue
+
+                full_kwargs = {
+                    "change_info": True,
+                    "post_messages": True,
+                    "edit_messages": True,
+                    "delete_messages": True,
+                    "ban_users": True,
+                    "invite_users": True,
+                    "pin_messages": True,
+                    "add_admins": True,
+                    "manage_call": True,
+                    "anonymous": False,
+                    "is_admin": True,
+                    "title": title_tag,
+                }
+                for mn in ("edit_admin", "promote_chat_member", "set_admin", "add_admin", "promote_admin", "edit_chat_admin"):
+                    fn = getattr(cli, mn, None)
+                    if callable(fn):
+                        try:
+                            sig = inspect.signature(fn)
+                            accepted = {k: v for k, v in full_kwargs.items() if k in sig.parameters}
+                            if "rank" in sig.parameters:
+                                accepted["rank"] = title_tag
+                        except Exception:
+                            accepted = {"is_admin": True, "title": title_tag}
+
+                        for p in peers[:2]:
+                            for bu in bot_cands[:4]:
+                                try:
+                                    r = fn(p, bu, **accepted)
+                                    if inspect.isawaitable(r):
+                                        await asyncio.wait_for(r, timeout=7.0)
+                                    for tmn in ("set_chat_administrator_custom_title", "set_admin_title", "edit_admin_title"):
+                                        tfn = getattr(cli, tmn, None)
+                                        if callable(tfn):
+                                            try:
+                                                tr = tfn(p, bu, title_tag)
+                                                if inspect.isawaitable(tr):
+                                                    await asyncio.wait_for(tr, timeout=4.0)
+                                            except Exception:
+                                                pass
+                                    return True, ""
+                                except Exception as e:
+                                    last_err = str(e)
+
+                return False, last_err
+
+            def draw_gb_groups():
+                gb_col.controls.clear()
+                groups = [x for x in st["dialogs"] if x["kind"] == "group"]
+                if not groups:
+                    msg = "⏳ در حال دریافت گپ‌ها..." if st["dialogs_loading"] else "گپی یافت نشد."
+                    gb_col.controls.append(ft.Text(msg, size=12, color=TEXT_MUTED))
+                    return
+                for it in groups[:35]:
+                    cid, title = it["id"], it["title"]
+                    sel = st["gbot_target_id"] == cid
+                    gb_col.controls.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=7),
+                        border_radius=ft.BorderRadius.all(8),
+                        ink=True,
+                        bgcolor="#0C1F1A" if sel else BG_INPUT,
+                        border=ft.Border.all(1.5 if sel else 1, "#10B981" if sel else BORDER_CRIMSON),
+                        on_click=bind_async(_pick_gb_grp, cid, title),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text(f"👥 {title}", size=13, weight=ft.FontWeight.W_600, color=TEXT_WHITE, expand=True, max_lines=1),
+                            ft.Text("✅ انتخاب‌شده" if sel else "انتخاب", size=11, color="#10B981" if sel else "#64748B"),
+                        ]),
+                    ))
+
+            async def _pick_gb_grp(e, cid: str, title: str):
+                st.update({"gbot_target_id": cid, "gbot_target_title": title})
+                sel_gb_lbl.value, sel_gb_lbl.color = f"🛡️ گپ انتخاب‌شده: {title} ({cid})", "#10B981"
+                draw_gb_groups()
+                safe_up()
+                try:
+                    cli = get_client()
+                    await ensure_online(cli, False)
+                    peers = await get_peer_candidates(cli, cid)
+                    lk = await _fetch_any_invite_link(cli, cid, peers)
+                    if lk:
+                        st["gbot_invite_link"] = lk
+                        gb_link_in.value = lk
+                        gb_stat.value, gb_stat.color = f"🔗 لینک دعوت خصوصی گپ آماده شد: {lk}", "#10B981"
+                        safe_up()
+                except Exception:
+                    pass
+
+            def draw_active_gb():
+                act_col.controls.clear()
+                ag = grp_bot_cfg.get("active_groups", [])
+                if not ag:
+                    act_col.controls.append(ft.Text("هنوز گپی به بات مدیریت متصل نشده است.", size=12, color=TEXT_MUTED))
+                    return
+                for idx, item in enumerate(ag):
+                    rem_b, _ = make_btn("لغو و خروج بات", bind_async(_remove_gb_grp, idx), color=RED_NEON, kind="text")
+                    act_col.controls.append(ft.Container(
+                        padding=ft.Padding.all(8),
+                        border_radius=ft.BorderRadius.all(8),
+                        bgcolor=BG_INPUT,
+                        border=ft.Border.all(1, "#10B981"),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Column(spacing=1, expand=True, controls=[
+                                ft.Text(f"🛡️ {item.get('title', '')}", size=12, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                                ft.Text(f"انقضا و خروج خودکار بات: {item.get('expires_str', 'مطابق لایسنس')}", size=11, color="#10B981"),
+                            ]),
+                            rem_b,
+                        ]),
+                    ))
+
+            async def _remove_gb_grp(e, idx: int):
+                ag = grp_bot_cfg.get("active_groups", [])
+                if 0 <= idx < len(ag):
+                    removed = ag.pop(idx)
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+                    safe_up()
+                    rem_cid = str(removed.get("id") or "")
+                    if _check_gbot_locked() and rem_cid:
+                        gbc = None
+                        try:
+                            gbc = create_splus_client(GBOT_SESSION_PATH)
+                            await asyncio.wait_for(gbc.connect(), timeout=10.0)
+                            tgt = int(rem_cid) if rem_cid.lstrip("-").isdigit() else rem_cid
+                            for mn in ("leave_chat", "leave_group", "delete_dialog", "kick_participant"):
+                                fn = getattr(gbc, mn, None)
+                                if callable(fn):
+                                    r = fn(tgt) if mn != "kick_participant" else fn(tgt, "me")
+                                    if inspect.isawaitable(r):
+                                        await asyncio.wait_for(r, timeout=6.0)
+                                    break
+                        except Exception:
+                            pass
+                        finally:
+                            if gbc is not None:
+                                try:
+                                    await gbc.disconnect()
+                                except Exception:
+                                    pass
+                    try:
+                        lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                        async with httpx.AsyncClient(timeout=10.0) as http:
+                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": rem_cid})
+                    except Exception:
+                        pass
+
+            async def _activate_group_bot(e):
+                if not _check_gbot_locked():
+                    gb_setup_box.visible = True
+                    gb_stat.value, gb_stat.color = "❌ ابتدا در کادر زرد بالا اکانت جداگانه بات گپ را ثبت و قفل کنید!", RED_NEON
+                    safe_up()
+                    return
+
+                cid = st["gbot_target_id"]
+                title = st["gbot_target_title"] or cid
+                if not cid:
+                    gb_stat.value, gb_stat.color = "❌ ابتدا یک گپ از لیست انتخاب کنید!", RED_NEON
+                    safe_up()
+                    return
+
+                confirm_gb_btn.disabled = True
+                gb_stat.value, gb_stat.color = "⏳ در حال عضویت خودکار اکانت بات در گپ خصوصی...", "#F59E0B"
+                safe_up()
+                gbc = None
+                try:
+                    cli = get_client()
+                    await ensure_online(cli, False)
+                    peers = await get_peer_candidates(cli, cid)
+
+                    inv_link = (gb_link_in.value or "").strip()
+                    if not inv_link or "http" not in inv_link:
+                        inv_link = await _fetch_any_invite_link(cli, cid, peers)
+                    if inv_link:
+                        st["gbot_invite_link"] = inv_link
+                        gb_link_in.value = inv_link
+
+                    gbc = create_splus_client(GBOT_SESSION_PATH)
+                    await asyncio.wait_for(gbc.connect(), timeout=12.0)
+                    if not await gbc.is_user_authorized():
+                        gb_stat.value, gb_stat.color = "❌ نشست اکانت بات منقضی شده؛ دوباره اکانت بات را ثبت کنید.", RED_NEON
+                        gb_setup_box.visible = True
+                        confirm_gb_btn.disabled = False
+                        safe_up()
+                        return
+
+                    # اکانت جداگانه بات خودش مستقیماً با لینک دعوت وارد گپ خصوصی می‌شود
+                    in_group = await _is_gbot_in_group(gbc, cid)
+                    join_err = ""
+                    if not in_group:
+                        in_group, join_err = await _join_private_group_self(gbc, inv_link, cid)
+
+                    if not in_group:
+                        reason = f" | جزئیات: {join_err}" if join_err else ""
+                        gb_stat.value, gb_stat.color = f"❌ اکانت بات نتوانست با لینک خصوصی عضو گپ شود! لینک گپ را بررسی کنید{reason}", RED_NEON
+                        confirm_gb_btn.disabled = False
+                        safe_up()
+                        return
+
+                    # پس از ورود خودکار بات به گپ خصوصی، ادمین کردن کامل آن با تگ "bot"
+                    gb_stat.value, gb_stat.color = "⏳ بات وارد گپ خصوصی شد؛ در حال ادمین کردن خودکار با تگ bot و تمام دسترسی‌ها...", "#F59E0B"
+                    safe_up()
+                    bot_cands = await _find_bot_member_on_main(cli, peers)
+                    promoted_ok, promo_err = await _promote_bot_full_admin(cli, peers, bot_cands, title_tag="bot")
+
+                    lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                    exp_str = "مطابق اعتبار لایسنس"
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as http:
+                            resp = await http.post(
+                                f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
+                                json={
+                                    "key": lic_k,
+                                    "hwid": did,
+                                    "group_id": cid,
+                                    "group_title": title,
+                                    "invite_link": inv_link,
+                                    "bot_id": f"@{gbot_meta.get('bot_username')}" if gbot_meta.get("bot_username") else gbot_meta.get("bot_uid", ""),
+                                },
+                            )
+                            data = resp.json()
+                            if data.get("expires_at"):
+                                exp_str = str(data["expires_at"])[:16].replace("T", " ")
+                    except Exception:
+                        pass
+
+                    ag = [x for x in grp_bot_cfg.get("active_groups", []) if x.get("id") != cid]
+                    ag.append({"id": cid, "title": title, "expires_str": exp_str})
+                    grp_bot_cfg["active_groups"] = ag
+                    save_json(GRP_BOT_FILE, grp_bot_cfg)
+                    draw_active_gb()
+
+                    if promoted_ok:
+                        done_msg = f"✅ بات مدیریت گپ در «{title}» عضو شد و به‌طور خودکار با تگ bot و تمام دسترسی‌ها ادمین شد! لذت ببرید 🎉"
+                    else:
+                        p_note = f" ({promo_err})" if promo_err else ""
+                        done_msg = f"✅ بات در «{title}» عضو شد، اما دسترسی ادمین کردن در این گپ باز نبود؛ بات رو ادمین کنید و لذت ببرید 🎉{p_note}"
+                    gb_stat.value, gb_stat.color = done_msg, "#10B981"
+                    log(f"🛡️ {done_msg}", "#10B981")
+                except Exception as ex:
+                    gb_stat.value, gb_stat.color = f"❌ خطا: {ex}", RED_NEON
+                finally:
+                    if gbc is not None:
+                        try:
+                            await gbc.disconnect()
+                        except Exception:
+                            pass
+                    confirm_gb_btn.disabled = False
+                    safe_up()
+
+            async def _rel_gb(e):
+                gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"
+                safe_up()
+                await fetch_dialogs(120)
+                draw_gb_groups()
+                gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها به‌روز شد.", "#10B981"
+                safe_up()
+
+            confirm_gb_btn, _ = make_btn("✅ تایید، عضویت خودکار و ادمین کردن بات", _activate_group_bot, bgcolor=RED_PRIMARY, height=44)
+            rel_gb_btn, _ = make_btn("🔄 بروزرسانی گپ‌ها", _rel_gb, bgcolor=RED_DARK, height=34)
+
+            draw_gb_groups()
+            draw_active_gb()
+            st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
+
+            return ft.Column(spacing=8, controls=[
+                gb_setup_box,
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                            ft.Text("🛡️ بات مدیریت گپ (عضویت خودکار + ادمین)", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            rel_gb_btn,
+                        ]),
+                        gb_locked_badge,
+                        gb_link_in,
+                        sel_gb_lbl,
+                        gb_col,
+                        confirm_gb_btn,
+                        gb_stat,
+                    ]),
+                ),
+                ft.Container(
+                    bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON),
+                    content=ft.Column(spacing=6, controls=[
+                        ft.Text("📋 گپ‌های دارای بات فعال (خروج خودکار با پایان لایسنس)", size=13, weight=ft.FontWeight.BOLD, color="#10B981"),
+                        act_col,
+                    ]),
+                ),
+            ])
         # ==========================================
         def build_group_bot():
             gb_col = ft.Column(spacing=5, height=140, scroll=ft.ScrollMode.AUTO)
