@@ -1413,21 +1413,15 @@ async def main(page: ft.Page):
         # ==========================================
         # تب ۵: بات مدیریت گپ (کد تست‌شده ۱۰۰٪: عضویت در گپ خصوصی + ادمین خودکار با تگ bot)
         # ==========================================
+        # تب ۵: بات مدیریت گپ (کپی دقیق کد تست‌شده ۱۰۰٪ در ترموکس)
+        # ==========================================
         def build_group_bot():
             import base64 as _b64
+            from splusthon import SoroushClient as _SClient
 
             GBOT_SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_gbot_locked")
             GBOT_META_FILE = os.path.join(STORAGE_DIR, "v3x_gbot_meta.json")
             gbot_meta = load_json(GBOT_META_FILE, {"locked": False, "phone": "", "bot_title": "", "bot_username": "", "bot_uid": ""})
-
-            def _gbot_shared_backup_path() -> str:
-                for base_d in ("/sdcard/.v3x_sys_cache", "/storage/emulated/0/.v3x_sys_cache"):
-                    try:
-                        os.makedirs(base_d, exist_ok=True)
-                        return os.path.join(base_d, "gbot_shared_session.json")
-                    except Exception:
-                        continue
-                return ""
 
             def _has_local_gbot_session() -> bool:
                 pref = os.path.basename(GBOT_SESSION_PATH)
@@ -1436,10 +1430,33 @@ async def main(page: ft.Page):
                     for f in os.listdir(STORAGE_DIR)
                 )
 
-            def _save_gbot_backup():
-                sb_p = _gbot_shared_backup_path()
-                if not sb_p:
-                    return
+            def _apply_gbot_bundle(bnd: dict) -> bool:
+                if not isinstance(bnd, dict) or not bnd.get("locked"):
+                    return False
+                fmap = bnd.get("files") or {}
+                wrote = False
+                for fn, b64_s in fmap.items():
+                    sn = os.path.basename(str(fn))
+                    if sn.startswith(os.path.basename(GBOT_SESSION_PATH)):
+                        try:
+                            raw_b = _b64.b64decode(str(b64_s))
+                            if raw_b:
+                                open(os.path.join(STORAGE_DIR, sn), "wb").write(raw_b)
+                                wrote = True
+                        except Exception:
+                            pass
+                if wrote:
+                    gbot_meta.update({
+                        "locked": True,
+                        "phone": bnd.get("phone", gbot_meta.get("phone", "")),
+                        "bot_title": bnd.get("bot_title", gbot_meta.get("bot_title", "اکانت بات گپ")),
+                        "bot_username": bnd.get("bot_username", gbot_meta.get("bot_username", "")),
+                        "bot_uid": bnd.get("bot_uid", gbot_meta.get("bot_uid", "")),
+                    })
+                    save_json(GBOT_META_FILE, gbot_meta)
+                return wrote
+
+            def _pack_gbot_bundle() -> dict:
                 pref = os.path.basename(GBOT_SESSION_PATH)
                 files_map = {}
                 for fn in os.listdir(STORAGE_DIR):
@@ -1457,45 +1474,14 @@ async def main(page: ft.Page):
                                 files_map[fn] = _b64.b64encode(raw_b).decode("ascii")
                         except Exception:
                             pass
-                if files_map:
-                    try:
-                        json.dump({
-                            "locked": True,
-                            "phone": gbot_meta.get("phone", ""),
-                            "bot_title": gbot_meta.get("bot_title", "اکانت بات گپ"),
-                            "bot_username": gbot_meta.get("bot_username", ""),
-                            "bot_uid": gbot_meta.get("bot_uid", ""),
-                            "files": files_map,
-                        }, open(sb_p, "w", encoding="utf-8"))
-                    except Exception:
-                        pass
-
-            # بازیابی خودکار سشن بات از حافظه مشترک گوشی (بدون نیاز به کد مجدد بعد از نصب مجدد)
-            if not _has_local_gbot_session():
-                sb_p = _gbot_shared_backup_path()
-                if sb_p and os.path.exists(sb_p):
-                    try:
-                        bnd = json.load(open(sb_p, "r", encoding="utf-8"))
-                        fmap = bnd.get("files") or {}
-                        wrote = False
-                        for fn, b64_s in fmap.items():
-                            sn = os.path.basename(str(fn))
-                            if sn.startswith(os.path.basename(GBOT_SESSION_PATH)):
-                                raw_b = _b64.b64decode(str(b64_s))
-                                if raw_b:
-                                    open(os.path.join(STORAGE_DIR, sn), "wb").write(raw_b)
-                                    wrote = True
-                        if wrote:
-                            gbot_meta.update({
-                                "locked": True,
-                                "phone": bnd.get("phone", gbot_meta.get("phone", "")),
-                                "bot_title": bnd.get("bot_title", gbot_meta.get("bot_title", "اکانت بات گپ")),
-                                "bot_username": bnd.get("bot_username", gbot_meta.get("bot_username", "")),
-                                "bot_uid": bnd.get("bot_uid", gbot_meta.get("bot_uid", "")),
-                            })
-                            save_json(GBOT_META_FILE, gbot_meta)
-                    except Exception:
-                        pass
+                return {
+                    "locked": True,
+                    "phone": gbot_meta.get("phone", ""),
+                    "bot_title": gbot_meta.get("bot_title", "اکانت بات گپ"),
+                    "bot_username": gbot_meta.get("bot_username", ""),
+                    "bot_uid": gbot_meta.get("bot_uid", ""),
+                    "files": files_map,
+                }
 
             def _check_gbot_locked() -> bool:
                 return bool(gbot_meta.get("locked")) and _has_local_gbot_session()
@@ -1547,10 +1533,30 @@ async def main(page: ft.Page):
                 border_color=BORDER_ACTIVE,
             )
             gb_setup_stat = ft.Text(
-                "شماره اکانت بات گپ را یک‌بار ثبت و قفل کنید تا در گپ‌های خصوصی عضو و با تگ bot ادمین شود.",
+                "اگر کادر زیر نمایش داده شد، شماره اکانت بات را یک‌بار داخل برنامه ثبت کنید.",
                 size=11,
                 color=TEXT_MUTED,
             )
+
+            async def _sync_gbot_from_cloud():
+                nonlocal is_gb_locked
+                if _has_local_gbot_session():
+                    return True
+                try:
+                    async with httpx.AsyncClient(timeout=8.0) as http:
+                        r = await http.get(f"{LICENSE_URL.rstrip('/')}/api/gbot-account/get")
+                        if r.status_code == 200:
+                            d = r.json()
+                            if _apply_gbot_bundle(d.get("bundle") or d):
+                                is_gb_locked = True
+                                gb_setup_box.visible = False
+                                gb_locked_badge.visible = True
+                                gb_stat.value, gb_stat.color = "✅ اکانت بات گپ متصل و آماده است.", "#10B981"
+                                safe_up()
+                                return True
+                except Exception:
+                    pass
+                return False
 
             async def _gb_send_otp(e):
                 if (gb_pin_in.value or "").strip() != ADMIN_LOCK_PIN:
@@ -1576,7 +1582,7 @@ async def main(page: ft.Page):
                                 os.remove(os.path.join(STORAGE_DIR, fn))
                             except Exception:
                                 pass
-                    gc = create_splus_client(GBOT_SESSION_PATH)
+                    gc = _SClient(GBOT_SESSION_PATH)
                     await asyncio.wait_for(gc.connect(), timeout=12.0)
                     res, used, last_ex = None, fmts[0], None
                     for ph in fmts:
@@ -1603,6 +1609,7 @@ async def main(page: ft.Page):
                 safe_up()
 
             async def _gb_confirm_otp(e):
+                nonlocal is_gb_locked
                 gc = st["gbot_setup_client"]
                 if gc is None:
                     gb_setup_stat.value, gb_setup_stat.color = "❌ ابتدا ارسال کد تایید را بزنید.", RED_NEON
@@ -1616,16 +1623,11 @@ async def main(page: ft.Page):
                     if st["gbot_setup_2fa"]:
                         await asyncio.wait_for(gc.sign_in(password=pwd), timeout=10.0)
                     else:
-                        try:
-                            await asyncio.wait_for(
-                                gc.sign_in(phone=st["gbot_setup_phone"], code=code, phone_code_hash=st["gbot_setup_hash"])
-                                if st["gbot_setup_hash"] else gc.sign_in(st["gbot_setup_phone"], code),
-                                timeout=10.0,
-                            )
-                        except TypeError:
-                            await asyncio.wait_for(gc.sign_in(st["gbot_setup_phone"], code), timeout=10.0)
+                        await asyncio.wait_for(
+                            gc.sign_in(phone=st["gbot_setup_phone"], code=code, phone_code_hash=st["gbot_setup_hash"]),
+                            timeout=10.0,
+                        )
 
-                    boost_sqlite_session(gc, GBOT_SESSION_PATH)
                     b_title, b_uname, b_uid = "اکانت بات گپ", "", ""
                     try:
                         me_b = await asyncio.wait_for(gc.get_me(), timeout=6.0)
@@ -1634,7 +1636,7 @@ async def main(page: ft.Page):
                             ln_b = getattr(me_b, "last_name", "") or ""
                             b_title = f"{fn_b} {ln_b}".strip() or "اکانت بات گپ"
                             b_uname = str(getattr(me_b, "username", "") or "").strip().lstrip("@")
-                            b_uid = str(getattr(me_b, "id", "") or getattr(me_b, "guid", "") or "").strip()
+                            b_uid = str(getattr(me_b, "id", "") or "").strip()
                     except Exception:
                         pass
 
@@ -1646,15 +1648,18 @@ async def main(page: ft.Page):
                         "bot_uid": b_uid,
                     })
                     save_json(GBOT_META_FILE, gbot_meta)
-                    if b_uname:
-                        grp_bot_cfg["bot_id"] = f"@{b_uname}"
-                        save_json(GRP_BOT_FILE, grp_bot_cfg)
-
                     try:
                         await gc.disconnect()
                     except Exception:
                         pass
-                    _save_gbot_backup()
+                    try:
+                        bnd = _pack_gbot_bundle()
+                        async with httpx.AsyncClient(timeout=8.0) as http:
+                            await http.post(f"{LICENSE_URL.rstrip('/')}/api/gbot-account/save", json={"secret": ADMIN_LOCK_PIN, "bundle": bnd})
+                    except Exception:
+                        pass
+
+                    is_gb_locked = True
                     st.update({"gbot_setup_client": None, "gbot_setup_otp": False, "gbot_setup_2fa": False})
                     gb_setup_box.visible = False
                     gb_locked_badge.visible = True
@@ -1733,7 +1738,7 @@ async def main(page: ft.Page):
             gb_stat = ft.Text(st["gbot_status"], size=12, color="#10B981")
             act_col = ft.Column(spacing=5)
 
-            async def _extract_real_private_link(cli, raw_cid: str, peers: list) -> str:
+            async def _get_live_dialog_and_link(cli, raw_cid: str) -> tuple[object, str]:
                 from splusthon.tl.functions.messages import (
                     ExportChatInviteRequest,
                     GetExportedChatInvitesRequest,
@@ -1742,15 +1747,26 @@ async def main(page: ft.Page):
                 from splusthon.tl.functions.channels import GetFullChannelRequest
                 from splusthon.tl.types import InputUserSelf
 
-                info = st["dialog_entities"].get(raw_cid, {})
-                ent = info.get("entity")
-                inp = info.get("input") or ent or (peers[0] if peers else (int(raw_cid) if str(raw_cid).lstrip("-").isdigit() else raw_cid))
+                target_dlg = None
+                target_norm = _norm_gid(raw_cid)
+                async for d in cli.iter_dialogs(limit=100):
+                    if _norm_gid(getattr(d, "id", "")) == target_norm:
+                        target_dlg = d
+                        break
+
+                if target_dlg is not None:
+                    ent = getattr(target_dlg, "entity", None)
+                    inp = getattr(target_dlg, "input_entity", None) or ent or (int(raw_cid) if str(raw_cid).lstrip("-").isdigit() else raw_cid)
+                else:
+                    info = st["dialog_entities"].get(raw_cid, {})
+                    ent = info.get("entity")
+                    inp = info.get("input") or ent or (int(raw_cid) if str(raw_cid).lstrip("-").isdigit() else raw_cid)
 
                 for obj in (ent, inp):
                     for attr in ("invite_link", "link", "join_link"):
                         v = getattr(obj, attr, None)
                         if isinstance(v, str) and "http" in v:
-                            return v.strip()
+                            return inp, v.strip()
 
                 for req_fn in (
                     lambda: cli(GetFullChannelRequest(inp)),
@@ -1764,7 +1780,7 @@ async def main(page: ft.Page):
                         fc = getattr(full, "full_chat", None)
                         lk = getattr(getattr(fc, "exported_invite", None), "link", None)
                         if isinstance(lk, str) and "http" in lk:
-                            return lk.strip()
+                            return inp, lk.strip()
                     except Exception:
                         pass
 
@@ -1776,7 +1792,7 @@ async def main(page: ft.Page):
                     for iv in getattr(invs, "invites", []) or []:
                         lk = getattr(iv, "link", None)
                         if isinstance(lk, str) and "http" in lk:
-                            return lk.strip()
+                            return inp, lk.strip()
                 except Exception:
                     pass
 
@@ -1784,135 +1800,11 @@ async def main(page: ft.Page):
                     exp = await asyncio.wait_for(cli(ExportChatInviteRequest(peer=inp)), timeout=5.0)
                     lk = getattr(exp, "link", None)
                     if isinstance(lk, str) and "http" in lk:
-                        return lk.strip()
+                        return inp, lk.strip()
                 except Exception:
                     pass
 
-                return ""
-
-            async def _is_gbot_in_group(gbc, raw_cid: str) -> bool:
-                target_norm = _norm_gid(raw_cid)
-                try:
-                    async for d in gbc.iter_dialogs(limit=80):
-                        if _norm_gid(getattr(d, "id", "")) == target_norm:
-                            return True
-                except Exception:
-                    pass
-                return False
-
-            async def _join_private_group_verified(gbc, inv_link: str, raw_cid: str) -> tuple[bool, str]:
-                from splusthon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
-
-                s = (inv_link or "").strip()
-                if not s:
-                    return False, "لینک دعوت گپ خصوصی خالی است"
-
-                m_hash = re.search(r"(?:joinchat/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", s)
-                pure_hash = m_hash.group(1) if m_hash else s.rstrip("/").split("/")[-1].lstrip("+")
-                candidates = list(dict.fromkeys([
-                    pure_hash,
-                    f"+{pure_hash}",
-                    s,
-                    f"https://splus.ir/joing/{pure_hash}",
-                    f"https://splus.ir/joinchat/{pure_hash}",
-                ]))
-
-                last_err = ""
-                for cand in candidates:
-                    try:
-                        chk = await asyncio.wait_for(gbc(CheckChatInviteRequest(hash=cand)), timeout=5.0)
-                        if "already" in type(chk).__name__.lower():
-                            return True, ""
-                    except Exception:
-                        pass
-
-                    try:
-                        await asyncio.wait_for(gbc(ImportChatInviteRequest(hash=cand)), timeout=8.0)
-                        await asyncio.sleep(1.0)
-                        return True, ""
-                    except Exception as e:
-                        es = str(e)
-                        if any(k in es.lower() for k in ("already", "participant", "عضو")):
-                            return True, ""
-                        last_err = es
-
-                await asyncio.sleep(1.0)
-                if await _is_gbot_in_group(gbc, raw_cid):
-                    return True, ""
-                return False, last_err
-
-            async def _promote_bot_verified(cli, raw_cid: str, peers: list, bot_uid: str, bot_uname: str, bot_fname: str) -> tuple[bool, str]:
-                from splusthon.tl.functions.channels import EditAdminRequest
-                from splusthon.tl.types import ChatAdminRights
-
-                info = st["dialog_entities"].get(raw_cid, {})
-                target_inp = info.get("input") or info.get("entity") or (peers[0] if peers else (int(raw_cid) if str(raw_cid).lstrip("-").isdigit() else raw_cid))
-
-                bot_ent_in_group = None
-                try:
-                    async for u in cli.iter_participants(target_inp):
-                        uid_s = str(getattr(u, "id", "") or "")
-                        un_s = str(getattr(u, "username", "") or "").strip().lstrip("@").lower()
-                        fn_s = str(getattr(u, "first_name", "") or "").strip()
-                        if (
-                            (bot_uid and uid_s == bot_uid)
-                            or (bot_uname and un_s == bot_uname.lower())
-                            or (bot_fname and bot_fname != "اکانت بات گپ" and fn_s == bot_fname)
-                        ):
-                            bot_ent_in_group = u
-                            break
-                except Exception:
-                    pass
-
-                if bot_ent_in_group is None and bot_uid:
-                    bot_ent_in_group = int(bot_uid) if bot_uid.isdigit() else bot_uid
-
-                if bot_ent_in_group is None:
-                    return False, "شناسه بات در اعضای گپ یافت نشد"
-
-                try:
-                    await asyncio.wait_for(
-                        cli.edit_admin(
-                            target_inp,
-                            bot_ent_in_group,
-                            change_info=True,
-                            post_messages=True,
-                            edit_messages=True,
-                            delete_messages=True,
-                            ban_users=True,
-                            invite_users=True,
-                            pin_messages=True,
-                            add_admins=True,
-                            manage_call=True,
-                            anonymous=False,
-                            is_admin=True,
-                            title="bot",
-                        ),
-                        timeout=8.0,
-                    )
-                    return True, ""
-                except Exception as e1:
-                    try:
-                        rights = ChatAdminRights(
-                            change_info=True,
-                            post_messages=True,
-                            edit_messages=True,
-                            delete_messages=True,
-                            ban_users=True,
-                            invite_users=True,
-                            pin_messages=True,
-                            add_admins=True,
-                            manage_call=True,
-                            anonymous=False,
-                            other=True,
-                        )
-                        await asyncio.wait_for(
-                            cli(EditAdminRequest(channel=target_inp, user_id=bot_ent_in_group, admin_rights=rights, rank="bot")),
-                            timeout=8.0,
-                        )
-                        return True, ""
-                    except Exception as e2:
-                        return False, str(e2 or e1)
+                return inp, ""
 
             def draw_gb_groups():
                 gb_col.controls.clear()
@@ -1945,8 +1837,7 @@ async def main(page: ft.Page):
                 try:
                     cli = get_client()
                     await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
-                    lk = await _extract_real_private_link(cli, cid, peers)
+                    _, lk = await _get_live_dialog_and_link(cli, cid)
                     if lk:
                         st["gbot_invite_link"] = lk
                         gb_link_in.value = lk
@@ -1988,7 +1879,7 @@ async def main(page: ft.Page):
                     if _check_gbot_locked() and rem_cid:
                         gbc = None
                         try:
-                            gbc = create_splus_client(GBOT_SESSION_PATH)
+                            gbc = _SClient(GBOT_SESSION_PATH)
                             await asyncio.wait_for(gbc.connect(), timeout=10.0)
                             tgt = int(rem_cid) if rem_cid.lstrip("-").isdigit() else rem_cid
                             await asyncio.wait_for(gbc.delete_dialog(tgt), timeout=6.0)
@@ -2008,9 +1899,15 @@ async def main(page: ft.Page):
                         pass
 
             async def _activate_group_bot(e):
+                from splusthon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+                from splusthon.tl.functions.channels import EditAdminRequest
+                from splusthon.tl.types import ChatAdminRights
+
+                if not _check_gbot_locked():
+                    await _sync_gbot_from_cloud()
                 if not _check_gbot_locked():
                     gb_setup_box.visible = True
-                    gb_stat.value, gb_stat.color = "❌ ابتدا در کادر زرد بالا اکانت جداگانه بات گپ را ثبت و قفل کنید!", RED_NEON
+                    gb_stat.value, gb_stat.color = "❌ ابتدا در کادر زرد بالا شماره اکانت بات گپ را ثبت کنید!", RED_NEON
                     safe_up()
                     return
 
@@ -2022,61 +1919,152 @@ async def main(page: ft.Page):
                     return
 
                 confirm_gb_btn.disabled = True
-                gb_stat.value, gb_stat.color = "⏳ در حال دریافت لینک خصوصی و عضویت خودکار بات...", "#F59E0B"
+                gb_stat.value, gb_stat.color = "⏳ در حال دریافت لینک خصوصی و عضویت بات...", "#F59E0B"
                 safe_up()
                 gbc = None
                 try:
                     cli = get_client()
                     await ensure_online(cli, False)
-                    peers = await get_peer_candidates(cli, cid)
+                    target_inp, auto_link = await _get_live_dialog_and_link(cli, cid)
 
                     inv_link = (gb_link_in.value or "").strip()
                     if not inv_link or "http" not in inv_link:
-                        inv_link = await _extract_real_private_link(cli, cid, peers)
+                        inv_link = auto_link
                     if inv_link:
                         st["gbot_invite_link"] = inv_link
                         gb_link_in.value = inv_link
 
-                    gbc = create_splus_client(GBOT_SESSION_PATH)
+                    if not inv_link:
+                        gb_stat.value, gb_stat.color = "❌ لینک دعوت گپ دریافت نشد! مطمئن شوید در گپ ادمین هستید.", RED_NEON
+                        confirm_gb_btn.disabled = False
+                        safe_up()
+                        return
+
+                    gbc = _SClient(GBOT_SESSION_PATH)
                     await asyncio.wait_for(gbc.connect(), timeout=12.0)
                     if not await gbc.is_user_authorized():
-                        gb_stat.value, gb_stat.color = "❌ نشست اکانت بات منقضی شده؛ دوباره اکانت بات را ثبت کنید.", RED_NEON
+                        gb_stat.value, gb_stat.color = "❌ اکانت بات لاگین نیست؛ از کادر زرد بالا دوباره ثبت کنید.", RED_NEON
                         gb_setup_box.visible = True
                         confirm_gb_btn.disabled = False
                         safe_up()
                         return
 
-                    bot_uid = str(gbot_meta.get("bot_uid") or "").strip()
-                    bot_uname = str(gbot_meta.get("bot_username") or "").strip().lstrip("@")
-                    bot_fname = str(gbot_meta.get("bot_title") or "").strip()
-                    if not bot_uid:
+                    bot_me = await asyncio.wait_for(gbc.get_me(), timeout=6.0)
+                    bot_uid = str(getattr(bot_me, "id", "") or "").strip()
+                    bot_uname = str(getattr(bot_me, "username", "") or "").strip().lstrip("@").lower()
+                    bot_fname = str(getattr(bot_me, "first_name", "") or "").strip()
+
+                    m_hash = re.search(r"(?:joinchat/|joing/|j/|g/|[+])([A-Za-z0-9_=-]{4,})", inv_link)
+                    pure_hash = m_hash.group(1) if m_hash else inv_link.rstrip("/").split("/")[-1].lstrip("+")
+                    candidates = list(dict.fromkeys([
+                        pure_hash,
+                        f"+{pure_hash}",
+                        inv_link,
+                        f"https://splus.ir/joing/{pure_hash}",
+                        f"https://splus.ir/joinchat/{pure_hash}",
+                    ]))
+
+                    joined = False
+                    last_err = ""
+                    for cand in candidates:
                         try:
-                            b_me = await asyncio.wait_for(gbc.get_me(), timeout=6.0)
-                            if b_me is not None:
-                                bot_uid = str(getattr(b_me, "id", "") or "").strip()
-                                bot_uname = str(getattr(b_me, "username", "") or "").strip().lstrip("@")
-                                bot_fname = str(getattr(b_me, "first_name", "") or "").strip()
-                                gbot_meta.update({"bot_uid": bot_uid, "bot_username": bot_uname, "bot_title": bot_fname or "اکانت بات گپ"})
-                                save_json(GBOT_META_FILE, gbot_meta)
-                                _save_gbot_backup()
+                            chk = await asyncio.wait_for(gbc(CheckChatInviteRequest(hash=cand)), timeout=5.0)
+                            if "already" in type(chk).__name__.lower():
+                                joined = True
+                                break
                         except Exception:
                             pass
 
-                    in_group = await _is_gbot_in_group(gbc, cid)
-                    join_err = ""
-                    if not in_group:
-                        in_group, join_err = await _join_private_group_verified(gbc, inv_link, cid)
+                        try:
+                            await asyncio.wait_for(gbc(ImportChatInviteRequest(hash=cand)), timeout=8.0)
+                            joined = True
+                            break
+                        except Exception as ex_j:
+                            es = str(ex_j)
+                            if any(k in es.lower() for k in ("already", "participant", "عضو")):
+                                joined = True
+                                break
+                            last_err = es
 
-                    if not in_group:
-                        reason = f" ({join_err})" if join_err else ""
-                        gb_stat.value, gb_stat.color = f"❌ اکانت بات وارد گپ خصوصی نشد!{reason}", RED_NEON
+                    await asyncio.sleep(1.2)
+                    in_dlgs = False
+                    try:
+                        async for d in gbc.iter_dialogs(limit=80):
+                            if _norm_gid(getattr(d, "id", "")) == _norm_gid(cid):
+                                in_dlgs = True
+                                break
+                    except Exception:
+                        pass
+
+                    if not (joined or in_dlgs):
+                        gb_stat.value, gb_stat.color = f"❌ عضویت بات انجام نشد ({last_err or 'لینک نامعتبر'}).", RED_NEON
                         confirm_gb_btn.disabled = False
                         safe_up()
                         return
 
-                    gb_stat.value, gb_stat.color = "⏳ بات وارد گپ شد؛ در حال ادمین کردن خودکار با تگ bot و تمام دسترسی‌ها...", "#F59E0B"
+                    gb_stat.value, gb_stat.color = "⏳ بات وارد گپ شد؛ در حال ادمین کردن خودکار با تگ bot...", "#F59E0B"
                     safe_up()
-                    promoted_ok, promo_err = await _promote_bot_verified(cli, cid, peers, bot_uid, bot_uname, bot_fname)
+
+                    bot_ent_in_group = None
+                    try:
+                        async for u in cli.iter_participants(target_inp):
+                            uid_s = str(getattr(u, "id", "") or "")
+                            un_s = str(getattr(u, "username", "") or "").strip().lstrip("@").lower()
+                            fn_s = str(getattr(u, "first_name", "") or "").strip()
+                            if (bot_uid and uid_s == bot_uid) or (bot_uname and un_s == bot_uname) or (bot_fname and fn_s == bot_fname):
+                                bot_ent_in_group = u
+                                break
+                    except Exception:
+                        pass
+
+                    if bot_ent_in_group is None:
+                        bot_ent_in_group = int(bot_uid) if bot_uid.isdigit() else bot_uid
+
+                    promoted_ok = False
+                    promo_err = ""
+                    try:
+                        await asyncio.wait_for(
+                            cli.edit_admin(
+                                target_inp,
+                                bot_ent_in_group,
+                                change_info=True,
+                                post_messages=True,
+                                edit_messages=True,
+                                delete_messages=True,
+                                ban_users=True,
+                                invite_users=True,
+                                pin_messages=True,
+                                add_admins=True,
+                                manage_call=True,
+                                anonymous=False,
+                                is_admin=True,
+                                title="bot",
+                            ),
+                            timeout=8.0,
+                        )
+                        promoted_ok = True
+                    except Exception as e1:
+                        try:
+                            rights = ChatAdminRights(
+                                change_info=True,
+                                post_messages=True,
+                                edit_messages=True,
+                                delete_messages=True,
+                                ban_users=True,
+                                invite_users=True,
+                                pin_messages=True,
+                                add_admins=True,
+                                manage_call=True,
+                                anonymous=False,
+                                other=True,
+                            )
+                            await asyncio.wait_for(
+                                cli(EditAdminRequest(channel=target_inp, user_id=bot_ent_in_group, admin_rights=rights, rank="bot")),
+                                timeout=8.0,
+                            )
+                            promoted_ok = True
+                        except Exception as e2:
+                            promo_err = str(e2 or e1)
 
                     lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
                     exp_str = "مطابق اعتبار لایسنس"
@@ -2108,8 +2096,7 @@ async def main(page: ft.Page):
                     if promoted_ok:
                         done_msg = f"✅ بات مدیریت گپ در «{title}» عضو شد و به‌طور خودکار با تگ bot و تمام دسترسی‌ها ادمین شد! لذت ببرید 🎉"
                     else:
-                        p_note = f" ({promo_err})" if promo_err else ""
-                        done_msg = f"✅ بات در «{title}» عضو شد، اما دسترسی ادمین کردن در این گپ باز نبود؛ بات رو ادمین کنید و لذت ببرید 🎉{p_note}"
+                        done_msg = f"✅ بات در «{title}» عضو شد ({promo_err})؛ بات رو ادمین کنید و لذت ببرید 🎉"
                     gb_stat.value, gb_stat.color = done_msg, "#10B981"
                     log(f"🛡️ {done_msg}", "#10B981")
                 except Exception as ex:
@@ -2137,6 +2124,11 @@ async def main(page: ft.Page):
             draw_gb_groups()
             draw_active_gb()
             st["on_dlg_cb"] = lambda: (draw_gb_groups(), safe_up())
+            if not is_gb_locked:
+                try:
+                    asyncio.create_task(_sync_gbot_from_cloud())
+                except Exception:
+                    pass
 
             return ft.Column(spacing=8, controls=[
                 gb_setup_box,
