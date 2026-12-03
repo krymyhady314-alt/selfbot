@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.2.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.3.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -165,20 +165,25 @@ _V3X_UPLOAD_LOCK = asyncio.Lock()
 async def _v3x_direct_upload(cli, file_path: str):
     if not file_path or not os.path.exists(file_path):
         raise FileNotFoundError("فایل انتخاب‌شده در حافظه گوشی یافت نشد")
-    if os.path.getsize(file_path) == 0:
+    fsize = os.path.getsize(file_path)
+    if fsize == 0:
         raise ValueError("فایل انتخاب‌شده خالی است")
     async with _V3X_UPLOAD_LOCK:
         _orig_ctx = getattr(_v3x_ssl, "_create_default_https_context", None)
         last_err = None
         try:
             _v3x_ssl._create_default_https_context = _v3x_ssl._create_unverified_context
+            # افزایش سقف زمانی برای اینترنت 4G تا فایل‌های حجیم دچار TimeoutError نشوند
+            per_try_timeout = max(120.0, min(300.0, (fsize / (1024 * 1024)) * 25.0 + 90.0))
             for att in (1, 2):
                 try:
-                    return await asyncio.wait_for(_upload_to_file_server(cli, file_path), timeout=42.0)
+                    if not cli.is_connected():
+                        await asyncio.wait_for(cli.connect(), timeout=12.0)
+                    return await asyncio.wait_for(_upload_to_file_server(cli, file_path), timeout=per_try_timeout)
                 except Exception as ex:
                     last_err = ex
                     if att == 1:
-                        await asyncio.sleep(0.8)
+                        await asyncio.sleep(1.0)
             raise last_err
         finally:
             if _orig_ctx is not None:
@@ -985,7 +990,7 @@ async def main(page: ft.Page):
                 if not os.path.exists(cp):
                     return False, "فایل عکس/ویدیو در حافظه گوشی پیدا نشد؛ دوباره انتخاب کنید."
                 try:
-                    uploaded_input = await asyncio.wait_for(_v3x_direct_upload(cli, cp), timeout=90.0)
+                    uploaded_input = await _v3x_direct_upload(cli, cp)
                 except asyncio.TimeoutError:
                     return False, "زمان آپلود رسانه تمام شد؛ اتصال اینترنت را بررسی کنید."
                 except Exception as e_up:
@@ -997,11 +1002,11 @@ async def main(page: ft.Page):
                     continue
                 if uploaded_input is not None:
                     try:
-                        await asyncio.wait_for(cli.send_file(peer, uploaded_input, caption=cap), timeout=25.0)
+                        await asyncio.wait_for(cli.send_file(peer, uploaded_input, caption=cap), timeout=45.0)
                         return True, "عکس/کلیپ و متن در کانال منتشر شد ✅"
                     except TypeError:
                         try:
-                            await asyncio.wait_for(cli.send_file(peer, uploaded_input), timeout=25.0)
+                            await asyncio.wait_for(cli.send_file(peer, uploaded_input), timeout=45.0)
                             if cap:
                                 await asyncio.wait_for(cli.send_message(peer, cap), timeout=10.0)
                             return True, "عکس/کلیپ و متن در کانال منتشر شد ✅"
