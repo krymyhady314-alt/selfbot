@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.3.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.4.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -189,6 +189,496 @@ async def _v3x_direct_upload(cli, file_path: str):
             if _orig_ctx is not None:
                 _v3x_ssl._create_default_https_context = _orig_ctx
 # === V3X_DIRECT_UPLOAD_END ===
+
+LOCKED_TG_BOT_TOKEN = "9210601764:AAGPFdU3ry3F6SBbYjeLTNRKY2SXqkRjdas"
+
+# === V3X_TELEGRAM_SELFBOT_SUITE_BEGIN ===
+import re as _tg_re
+import time as _tg_time
+import datetime as _tg_dt
+import asyncio as _tg_asyncio
+
+try:
+    from telethon import TelegramClient as _TgClient
+    from telethon.errors import SessionPasswordNeededError as _Tg2FAError, FloodWaitError as _TgFloodError
+    from telethon.tl.functions.account import UpdateProfileRequest as _TgUpdateProfile
+    _TG_AVAILABLE = True
+    _TG_IMPORT_ERR = ""
+except Exception as _tg_imp_ex:
+    _TgClient = None
+    _Tg2FAError = Exception
+    _TgFloodError = Exception
+    _TgUpdateProfile = None
+    _TG_AVAILABLE = False
+    _TG_IMPORT_ERR = str(_tg_imp_ex)
+
+DEFAULT_TG_API_ID = 2040
+DEFAULT_TG_API_HASH = "b18441a1ff607e10a989891a5462e627"
+TG_SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_tg_self")
+TG_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_tg_cfg.json")
+
+def _build_telegram_dashboard(page, did, st, safe_up, make_btn, footer_box, show_platform_selector):
+    tg_cfg = load_json(TG_CFG_FILE, {
+        "api_id": str(DEFAULT_TG_API_ID),
+        "api_hash": DEFAULT_TG_API_HASH,
+        "clock_bio": True,
+        "clock_name": False,
+        "fwd_src_id": "",
+        "fwd_msg_id": "",
+        "fwd_min": "5",
+    })
+    tg_st = {
+        "client": None,
+        "phone": "",
+        "hash": "",
+        "need_2fa": False,
+        "dialogs": [],
+        "selected_id": "",
+        "selected_title": "",
+        "multi_ids": set(),
+        "tab": "chats",
+        "turbo_run": False,
+        "fwd_run": False,
+        "clock_run": False,
+        "bot_username": "",
+    }
+    tg_logs = ft.Column(spacing=3, scroll=ft.ScrollMode.AUTO, height=115)
+
+    def tlog(m: str, col: str = TEXT_WHITE):
+        try:
+            now_s = _tg_dt.datetime.now(TEHRAN_TZ).strftime("%H:%M:%S")
+            tg_logs.controls.append(ft.Text(f"[{now_s}] {m}", size=11, color=col))
+            if len(tg_logs.controls) > 30:
+                del tg_logs.controls[:-30]
+            safe_up()
+        except Exception:
+            pass
+
+    def get_tg_client():
+        if tg_st["client"] is None:
+            aid = int(str(tg_cfg.get("api_id") or DEFAULT_TG_API_ID).strip())
+            ahash = str(tg_cfg.get("api_hash") or DEFAULT_TG_API_HASH).strip()
+            tg_st["client"] = _TgClient(TG_SESSION_PATH, aid, ahash)
+        return tg_st["client"]
+
+    def show_tg_phone(err_msg: str = ""):
+        page.controls.clear()
+        inf = ft.Text(err_msg, size=13, color="#F59E0B", selectable=True)
+        pb = ft.TextField(label="شماره موبایل تلگرام (با کد کشور)", hint_text="+989123456789", keyboard_type=ft.KeyboardType.PHONE, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color="#38BDF8")
+        aid_b = ft.TextField(label="API ID (اختیاری)", value=str(tg_cfg.get("api_id", DEFAULT_TG_API_ID)), text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
+        ah_b = ft.TextField(label="API Hash (اختیاری)", value=str(tg_cfg.get("api_hash", DEFAULT_TG_API_HASH)), text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
+
+        async def _send_code(e):
+            if not _TG_AVAILABLE:
+                inf.value, inf.color = f"ماژول تلگرام آماده نیست: {_TG_IMPORT_ERR}", RED_NEON; safe_up(); return
+            raw_p = (pb.value or "").strip().replace(" ", "")
+            if raw_p.startswith("09") and len(raw_p) == 11:
+                raw_p = "+98" + raw_p[1:]
+            if not raw_p.startswith("+"):
+                inf.value, inf.color = "شماره را همراه با + و کد کشور وارد کنید (مثلاً +98912...)", RED_NEON; safe_up(); return
+            tg_cfg["api_id"] = (aid_b.value or str(DEFAULT_TG_API_ID)).strip()
+            tg_cfg["api_hash"] = (ah_b.value or DEFAULT_TG_API_HASH).strip()
+            save_json(TG_CFG_FILE, tg_cfg)
+            tg_st["client"] = None
+            btn.disabled = True; inf.value, inf.color = "در حال ارسال کد تایید تلگرام...", "#38BDF8"; safe_up()
+            try:
+                cli = get_tg_client()
+                await cli.connect()
+                res = await cli.send_code_request(raw_p)
+                tg_st["phone"], tg_st["hash"], tg_st["need_2fa"] = raw_p, res.phone_code_hash, False
+                btn.disabled = False
+                show_tg_otp()
+            except Exception as ex:
+                btn.disabled = False; inf.value, inf.color = f"خطا: {ex}", RED_NEON; safe_up()
+
+        async def _back_plat(e):
+            show_platform_selector()
+
+        btn, _ = make_btn("ارسال کد تایید تلگرام", _send_code, bgcolor="#0284C7", height=46)
+        b_sw, _ = make_btn("🔄 بازگشت به انتخاب پلتفرم", _back_plat, color=TEXT_MUTED, kind="text")
+        page.add(
+            ft.Container(
+                bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, "#38BDF8"),
+                content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                    ft.Text("🔵 ورود به سلف تلگرام", size=20, weight=ft.FontWeight.BOLD, color="#38BDF8"),
+                    pb, aid_b, ah_b, btn, b_sw, inf,
+                ]),
+            ),
+            footer_box(),
+        )
+        safe_up()
+
+    def show_tg_otp():
+        page.controls.clear()
+        inf = ft.Text(f"کد تایید به اکانت تلگرام {tg_st['phone']} ارسال شد.", size=13, color="#38BDF8")
+        cb = ft.TextField(label="کد تایید تلگرام", hint_text="12345", keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color="#38BDF8")
+        pw = ft.TextField(label="رمز تایید دومرحله‌ای (2FA)", password=True, can_reveal_password=True, visible=tg_st["need_2fa"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color="#F59E0B")
+
+        async def _verify(e):
+            code, pwd = (cb.value or "").strip(), (pw.value or "").strip()
+            btn.disabled = True; inf.value, inf.color = "در حال تایید ورود...", "#38BDF8"; safe_up()
+            try:
+                cli = get_tg_client()
+                if tg_st["need_2fa"]:
+                    await cli.sign_in(password=pwd)
+                else:
+                    try:
+                        await cli.sign_in(phone=tg_st["phone"], code=code, phone_code_hash=tg_st["hash"])
+                    except _Tg2FAError:
+                        tg_st["need_2fa"], pw.visible = True, True
+                        btn.disabled = False; inf.value, inf.color = "اکانت دارای رمز دومرحله‌ای است؛ رمز را وارد کنید.", "#F59E0B"; safe_up(); return
+                btn.disabled = False
+                show_tg_dashboard()
+            except Exception as ex:
+                btn.disabled = False
+                if "password" in str(ex).lower() or "2fa" in str(ex).lower():
+                    tg_st["need_2fa"], pw.visible = True, True
+                    inf.value, inf.color = "رمز دومرحله‌ای را وارد کنید.", "#F59E0B"
+                else:
+                    inf.value, inf.color = f"خطا: {ex}", RED_NEON
+                safe_up()
+
+        async def _chg(e):
+            show_tg_phone()
+
+        btn, _ = make_btn("تایید و ورود به تلگرام", _verify, bgcolor="#0284C7", height=46)
+        b_c, _ = make_btn("تغییر شماره", _chg, color=TEXT_MUTED, kind="text")
+        page.add(
+            ft.Container(
+                bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, "#38BDF8"),
+                content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                    ft.Text("تایید کد تلگرام", size=19, weight=ft.FontWeight.BOLD, color="#38BDF8"),
+                    cb, pw, btn, b_c, inf,
+                ]),
+            ),
+            footer_box(),
+        )
+        safe_up()
+
+    async def start_tg_clock_loop():
+        if tg_st["clock_run"]:
+            return
+        tg_st["clock_run"] = True
+        last_min = ""
+        while tg_st["clock_run"] and st.get("platform") == "telegram":
+            try:
+                if tg_cfg.get("clock_bio") or tg_cfg.get("clock_name"):
+                    now_t = _tg_dt.datetime.now(TEHRAN_TZ).strftime("%H:%M")
+                    if now_t != last_min:
+                        last_min = now_t
+                        cli = get_tg_client()
+                        if cli.is_connected() and _TgUpdateProfile is not None:
+                            kw = {}
+                            if tg_cfg.get("clock_bio"):
+                                kw["about"] = f"⏰ {now_t} | V3X Telegram Selfbot"
+                            if tg_cfg.get("clock_name"):
+                                kw["last_name"] = f"| {now_t}"
+                            await cli(_TgUpdateProfile(**kw))
+                            tlog(f"⏰ ساعت تلگرام آپدیت شد: {now_t}", "#38BDF8")
+            except Exception:
+                pass
+            await _tg_asyncio.sleep(10)
+
+    def show_tg_dashboard():
+        page.controls.clear()
+        is_ultra = (st.get("plan") == "ultra")
+        body_host = ft.Column(spacing=10)
+        tlog("🔵 سلف تلگرام با موفقیت متصل شد ✅", "#10B981")
+        _tg_asyncio.create_task(start_tg_clock_loop())
+
+        async def load_tg_dialogs(e=None):
+            tlog("در حال دریافت چت‌ها، گپ‌ها و کانال‌های تلگرام...", "#38BDF8")
+            try:
+                cli = get_tg_client()
+                items = []
+                async for d in cli.iter_dialogs(limit=120):
+                    kind = "channel" if d.is_channel and not d.is_group else ("group" if d.is_group else "pv")
+                    items.append({"id": str(d.id), "title": d.name or str(d.id), "kind": kind, "entity": d.entity})
+                tg_st["dialogs"] = items
+                if items and not tg_st["selected_id"]:
+                    tg_st["selected_id"] = items[0]["id"]
+                    tg_st["selected_title"] = items[0]["title"]
+                tlog(f"✅ {len(items)} گفتگو از تلگرام بارگذاری شد.", "#10B981")
+                render_tg_tab()
+            except Exception as ex:
+                tlog(f"❌ خطا در دریافت لیست چت‌ها: {ex}", RED_NEON)
+
+        def render_tg_tab():
+            body_host.controls.clear()
+            tb = tg_st["tab"]
+            opts = [ft.dropdown.Option(key=x["id"], text=f"[{'کانال' if x['kind']=='channel' else ('گپ' if x['kind']=='group' else 'پی‌وی')}] {x['title']}") for x in tg_st["dialogs"]]
+
+            if tb == "chats":
+                dd = ft.Dropdown(label="انتخاب چت / گپ / کانال تلگرام", options=opts, value=tg_st["selected_id"] or None, bgcolor=BG_INPUT, border_color="#38BDF8")
+                msg_b = ft.TextField(label="متن پیام ارسالی", multiline=True, min_lines=3, bgcolor=BG_INPUT, border_color="#38BDF8")
+                async def _send_one(e):
+                    tid = dd.value or tg_st["selected_id"]
+                    txt = (msg_b.value or "").strip()
+                    if not tid or not txt:
+                        tlog("چت مقصد و متن پیام را وارد کنید.", "#F59E0B"); return
+                    try:
+                        cli = get_tg_client()
+                        await cli.send_message(int(tid), txt)
+                        tlog("✅ پیام در تلگرام ارسال شد.", "#10B981")
+                    except Exception as ex:
+                        tlog(f"❌ خطای ارسال: {ex}", RED_NEON)
+                b_ref, _ = make_btn("🔄 بروزرسانی لیست چت‌ها", load_tg_dialogs, bgcolor="#1E293B", height=38)
+                b_snd, _ = make_btn("📤 ارسال پیام در تلگرام", _send_one, bgcolor="#0284C7", height=42)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#38BDF8"), content=ft.Column(spacing=8, controls=[b_ref, dd, msg_b, b_snd])))
+
+            elif tb == "multi":
+                msg_b = ft.TextField(label="متن پیام برای ارسال چندتایی", multiline=True, min_lines=3, bgcolor=BG_INPUT, border_color="#38BDF8")
+                checks = []
+                for it in tg_st["dialogs"][:35]:
+                    cid = it["id"]
+                    def _mk_chk(c_id):
+                        def _on_c(ev):
+                            if ev.control.value: tg_st["multi_ids"].add(c_id)
+                            else: tg_st["multi_ids"].discard(c_id)
+                        return _on_c
+                    checks.append(ft.Checkbox(label=it["title"], value=(cid in tg_st["multi_ids"]), on_change=_mk_chk(cid)))
+                async def _send_multi(e):
+                    txt = (msg_b.value or "").strip()
+                    targets = list(tg_st["multi_ids"])
+                    if not targets or not txt:
+                        tlog("حداقل یک چت و متن پیام را وارد کنید.", "#F59E0B"); return
+                    cli = get_tg_client()
+                    ok_c = 0
+                    for tid in targets:
+                        try:
+                            await cli.send_message(int(tid), txt)
+                            ok_c += 1
+                            await _tg_asyncio.sleep(0.35)
+                        except _TgFloodError as fe:
+                            await _tg_asyncio.sleep(min(int(getattr(fe, "seconds", 5)) + 1, 20))
+                        except Exception:
+                            pass
+                    tlog(f"✅ ارسال چندتایی انجام شد: {ok_c}/{len(targets)}", "#10B981")
+                b_m, _ = make_btn("📨 شروع ارسال چندتایی تلگرام", _send_multi, bgcolor="#0284C7", height=42)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#38BDF8"), content=ft.Column(spacing=8, controls=[msg_b, ft.Column(controls=checks, scroll=ft.ScrollMode.AUTO, height=150), b_m])))
+
+            elif tb == "turbo":
+                dd = ft.Dropdown(label="مقصد ارسال توربو", options=opts, value=tg_st["selected_id"] or None, bgcolor=BG_INPUT, border_color="#38BDF8")
+                msg_b = ft.TextField(label="متن رگباری / توربو", bgcolor=BG_INPUT, border_color="#38BDF8")
+                cnt_b = ft.TextField(label="تعداد ارسال", value="20", keyboard_type=ft.KeyboardType.NUMBER, bgcolor=BG_INPUT, border_color="#38BDF8")
+                async def _start_tb(e):
+                    tid = dd.value or tg_st["selected_id"]
+                    txt = (msg_b.value or "").strip()
+                    total = max(1, int((cnt_b.value or "10").strip()))
+                    if not tid or not txt:
+                        return
+                    tg_st["turbo_run"] = True
+                    tlog(f"🚀 ارسال توربو تلگرام آغاز شد ({total} پیام)...", "#38BDF8")
+                    cli = get_tg_client()
+                    sent = 0
+                    for _ in range(total):
+                        if not tg_st["turbo_run"]:
+                            break
+                        try:
+                            await cli.send_message(int(tid), txt)
+                            sent += 1
+                            await _tg_asyncio.sleep(0.25)
+                        except _TgFloodError as fe:
+                            w_s = int(getattr(fe, "seconds", 5)) + 1
+                            tlog(f"⏳ محدودیت تلگرام: صبر {w_s} ثانیه...", "#F59E0B")
+                            await _tg_asyncio.sleep(min(w_s, 30))
+                        except Exception as ex:
+                            tlog(f"⚠️ خطا: {ex}", RED_NEON)
+                            break
+                    tg_st["turbo_run"] = False
+                    tlog(f"✅ پایان توربو: {sent} پیام ارسال شد.", "#10B981")
+                async def _stop_tb(e):
+                    tg_st["turbo_run"] = False
+                    tlog("🛑 ارسال توربو متوقف شد.", "#F59E0B")
+                b1, _ = make_btn("🚀 شروع توربو", _start_tb, bgcolor="#0284C7", expand=True)
+                b2, _ = make_btn("🛑 توقف", _stop_tb, bgcolor=RED_DARK, expand=True)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#38BDF8"), content=ft.Column(spacing=8, controls=[dd, msg_b, cnt_b, ft.Row(spacing=6, controls=[b1, b2])])))
+
+            elif tb == "clock":
+                sw_bio = ft.Switch(label="نمایش ساعت افق تهران در بیوگرافی تلگرام", value=bool(tg_cfg.get("clock_bio", True)))
+                sw_nam = ft.Switch(label="نمایش ساعت افق تهران کنار نام پروفایل", value=bool(tg_cfg.get("clock_name", False)))
+                async def _save_clk(e):
+                    tg_cfg["clock_bio"] = bool(sw_bio.value)
+                    tg_cfg["clock_name"] = bool(sw_nam.value)
+                    save_json(TG_CFG_FILE, tg_cfg)
+                    tlog("✅ تنظیمات ساعت تلگرام ذخیره شد.", "#10B981")
+                b_sv, _ = make_btn("💾 ذخیره تنظیمات ساعت", _save_clk, bgcolor="#0284C7", height=42)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#38BDF8"), content=ft.Column(spacing=8, controls=[sw_bio, sw_nam, b_sv])))
+
+            elif tb == "chan_bot":
+                ch_opts = [ft.dropdown.Option(key=x["id"], text=x["title"]) for x in tg_st["dialogs"] if x["kind"] == "channel"]
+                dd = ft.Dropdown(label="انتخاب کانال تلگرام", options=ch_opts, bgcolor=BG_INPUT, border_color="#38BDF8")
+                cap_b = ft.TextField(label="متن یا کپشن پست کانال", multiline=True, min_lines=3, bgcolor=BG_INPUT, border_color="#38BDF8")
+                url_b = ft.TextField(label="لینک یا آدرس فایل (اختیاری)", bgcolor=BG_INPUT, border_color="#38BDF8")
+                async def _post_ch(e):
+                    cid = dd.value
+                    txt = (cap_b.value or "").strip()
+                    u_v = (url_b.value or "").strip()
+                    if not cid or (not txt and not u_v):
+                        tlog("کانال و متن/فایل را مشخص کنید.", "#F59E0B"); return
+                    try:
+                        cli = get_tg_client()
+                        if u_v:
+                            await cli.send_file(int(cid), u_v, caption=txt)
+                        else:
+                            await cli.send_message(int(cid), txt)
+                        tlog("✅ پست در کانال تلگرام منتشر شد.", "#10B981")
+                    except Exception as ex:
+                        tlog(f"❌ خطای انتشار در کانال: {ex}", RED_NEON)
+                b_p, _ = make_btn("🚀 انتشار فوری در کانال تلگرام", _post_ch, bgcolor="#0284C7", height=42)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#38BDF8"), content=ft.Column(spacing=8, controls=[dd, cap_b, url_b, b_p])))
+
+            elif tb == "grp_bot":
+                st_lbl = ft.Text("بات مدیریت گپ تلگرام (تمام شیشه‌ای) به‌صورت اختصاصی روی توکن شما در سرور Railway فعال است ✅", size=12, color="#10B981")
+                info_lbl = ft.Text(
+                    "📌 دستورات شیشه‌ای داخل گپ تلگرام (پس از ادمین کردن بات):\n"
+                    "• پنل  ← باز کردن پنل شیشه‌ای قفل‌ها، اخطار و لیست معاف\n"
+                    "• پیشی  ← پنل شیشه‌ای خرید، ارتقا، رستوران و لباس پیشی\n"
+                    "• فال حافظ  ← فال شیشه‌ای حافظ، تاروت و زندگی\n"
+                    "• راهنما  ← منوی راهنمای شیشه‌ای بات",
+                    size=12,
+                    color=TEXT_WHITE,
+                )
+                async def _check_and_open_bot(e):
+                    st_lbl.value, st_lbl.color = "در حال دریافت آیدی بات اختصاصی...", "#38BDF8"; safe_up()
+                    try:
+                        async with httpx.AsyncClient(timeout=12.0) as hc:
+                            r = await hc.get(f"https://api.telegram.org/bot{LOCKED_TG_BOT_TOKEN}/getMe")
+                            jd = r.json()
+                            if jd.get("ok"):
+                                b_user = jd["result"].get("username", "")
+                                b_name = jd["result"].get("first_name", "V3X Bot")
+                                tg_st["bot_username"] = b_user
+                                st_lbl.value, st_lbl.color = f"✅ بات {b_name} (@{b_user}) متصل و آماده است!", "#10B981"
+                                add_url = f"https://t.me/{b_user}?startgroup=true"
+                                if hasattr(page, "launch_url"):
+                                    res_l = page.launch_url(add_url)
+                                    if inspect.isawaitable(res_l):
+                                        await res_l
+                            else:
+                                st_lbl.value, st_lbl.color = "❌ خطا در ارتباط با سرور تلگرام.", RED_NEON
+                    except Exception as ex:
+                        st_lbl.value, st_lbl.color = f"❌ خطا: {ex}", RED_NEON
+                    safe_up()
+
+                b_add, _ = make_btn("➕ افزودن بات شیشه‌ای به گپ تلگرام", _check_and_open_bot, bgcolor="#0284C7", height=44)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1.2, "#38BDF8"), content=ft.Column(spacing=8, controls=[ft.Text("🛡️ بات مدیریت گپ تلگرام (تمام شیشه‌ای)", size=15, weight=ft.FontWeight.BOLD, color="#38BDF8"), st_lbl, info_lbl, b_add])))
+
+            elif tb == "auto_fwd" and is_ultra:
+                dd = ft.Dropdown(label="چت یا کانال مبدا پیام", options=opts, value=str(tg_cfg.get("fwd_src_id") or "") or None, bgcolor=BG_INPUT, border_color="#F59E0B")
+                mid_b = ft.TextField(label="آیدی عددی پیام مبدا", value=str(tg_cfg.get("fwd_msg_id", "")), keyboard_type=ft.KeyboardType.NUMBER, bgcolor=BG_INPUT, border_color="#F59E0B")
+                min_b = ft.TextField(label="فاصله زمانی بین هر دور (دقیقه)", value=str(tg_cfg.get("fwd_min", "5")), keyboard_type=ft.KeyboardType.NUMBER, bgcolor=BG_INPUT, border_color="#F59E0B")
+                async def _start_fwd(e):
+                    src_id = dd.value
+                    m_id = (mid_b.value or "").strip()
+                    if not src_id or not m_id.isdigit():
+                        tlog("مبدا و آیدی پیام را وارد کنید.", "#F59E0B"); return
+                    tg_cfg["fwd_src_id"], tg_cfg["fwd_msg_id"], tg_cfg["fwd_min"] = src_id, m_id, (min_b.value or "5").strip()
+                    save_json(TG_CFG_FILE, tg_cfg)
+                    tg_st["fwd_run"] = True
+                    tlog("🔄 فوروارد خودکار در گپ‌های تلگرام شروع شد.", "#10B981")
+                    async def _fwd_worker():
+                        cli = get_tg_client()
+                        while tg_st["fwd_run"] and st.get("platform") == "telegram":
+                            grps = [x for x in tg_st["dialogs"] if x["kind"] == "group" and x["id"] != str(src_id)]
+                            ok_f = 0
+                            for g_it in grps:
+                                if not tg_st["fwd_run"]:
+                                    break
+                                try:
+                                    await cli.forward_messages(int(g_it["id"]), int(m_id), int(src_id))
+                                    ok_f += 1
+                                    await _tg_asyncio.sleep(0.5)
+                                except Exception:
+                                    pass
+                            tlog(f"✅ فوروارد خودکار تلگرام در {ok_f}/{len(grps)} گپ انجام شد.", "#10B981")
+                            await _tg_asyncio.sleep(max(1, int(tg_cfg["fwd_min"])) * 60)
+                    _tg_asyncio.create_task(_fwd_worker())
+                async def _stop_fwd(e):
+                    tg_st["fwd_run"] = False
+                    tlog("🛑 فوروارد خودکار متوقف شد.", "#F59E0B")
+                bf1, _ = make_btn("🔄 شروع فوروارد خودکار", _start_fwd, bgcolor="#D97706", expand=True)
+                bf2, _ = make_btn("🛑 توقف", _stop_fwd, bgcolor=RED_DARK, expand=True)
+                body_host.controls.append(ft.Container(bgcolor=BG_CARD, padding=12, border_radius=12, border=ft.Border.all(1, "#F59E0B"), content=ft.Column(spacing=8, controls=[dd, mid_b, min_b, ft.Row(spacing=6, controls=[bf1, bf2])])))
+
+            safe_up()
+
+        async def _sw_tg(e, tname):
+            tg_st["tab"] = tname
+            for k, btn_obj in nav_map.items():
+                btn_obj.bgcolor = "#0284C7" if k == tname else BG_INPUT
+            render_tg_tab()
+
+        async def _switch_plat(e):
+            tg_st["clock_run"] = False
+            tg_st["fwd_run"] = False
+            show_platform_selector()
+
+        async def _tg_logout(e):
+            try:
+                cli = get_tg_client()
+                await cli.log_out()
+            except Exception:
+                pass
+            tg_st["client"] = None
+            show_tg_phone("از اکانت تلگرام خارج شدید.")
+
+        b_plat, _ = make_btn("🔄 تغییر پلتفرم", _switch_plat, color="#38BDF8", kind="text")
+        b_out, _ = make_btn("خروج", _tg_logout, color=RED_NEON, kind="text")
+
+        b1, _ = make_btn("💬 چت‌ها", bind_async(_sw_tg, "chats"), bgcolor="#0284C7", height=38, expand=True)
+        b2, _ = make_btn("📨 چندتایی", bind_async(_sw_tg, "multi"), bgcolor=BG_INPUT, height=38, expand=True)
+        b3, _ = make_btn("🚀 توربو", bind_async(_sw_tg, "turbo"), bgcolor=BG_INPUT, height=38, expand=True)
+        b4, _ = make_btn("⏰ ساعت", bind_async(_sw_tg, "clock"), bgcolor=BG_INPUT, height=38, expand=True)
+        b5, _ = make_btn("📢 بات کانال", bind_async(_sw_tg, "chan_bot"), bgcolor=BG_INPUT, height=38, expand=True)
+        b6, _ = make_btn("🛡️ بات گپ شیشه‌ای", bind_async(_sw_tg, "grp_bot"), bgcolor=BG_INPUT, height=38, expand=True)
+        nav_map = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4, "chan_bot": b5, "grp_bot": b6}
+
+        top_rows = [
+            ft.Container(
+                bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#38BDF8"),
+                content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                    ft.Text("🔵 سلف تلگرام V3X", size=16, weight=ft.FontWeight.BOLD, color="#38BDF8"),
+                    ft.Row(spacing=2, controls=[b_plat, b_out]),
+                ]),
+            ),
+            ft.Row(spacing=5, controls=[b1, b2]),
+            ft.Row(spacing=5, controls=[b3, b4]),
+            ft.Row(spacing=5, controls=[b5, b6]),
+        ]
+        if is_ultra:
+            b7, _ = make_btn("🔄 فوروارد خودکار تلگرام", bind_async(_sw_tg, "auto_fwd"), bgcolor=BG_INPUT, height=38, expand=True)
+            nav_map["auto_fwd"] = b7
+            top_rows.append(ft.Row(spacing=5, controls=[b7]))
+
+        render_tg_tab()
+        top_rows.extend([
+            body_host,
+            ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=4, controls=[ft.Text("📜 گزارش عملکرد تلگرام", size=12, color="#38BDF8"), tg_logs])),
+            footer_box(),
+        ])
+        page.add(*top_rows)
+        safe_up()
+        _tg_asyncio.create_task(load_tg_dialogs())
+
+    async def enter_telegram_mode():
+        st["platform"] = "telegram"
+        if not _TG_AVAILABLE:
+            show_tg_phone(f"خطا در بارگذاری Telethon: {_TG_IMPORT_ERR}")
+            return
+        try:
+            cli = get_tg_client()
+            await cli.connect()
+            if await cli.is_user_authorized():
+                show_tg_dashboard()
+                return
+        except Exception:
+            pass
+        show_tg_phone()
+
+    return enter_telegram_mode
+# === V3X_TELEGRAM_SELFBOT_SUITE_END ===
+
 
 def load_json(path: str, default):
     try:
@@ -1138,7 +1628,8 @@ async def main(page: ft.Page):
         b, _ = make_btn("🌐 ورود به سایت و دانلود نسخه جدید", _dl, height=46)
         page.add(ft.Container(bgcolor=BG_CARD, padding=18, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.5, RED_NEON), content=ft.Column(spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("⚠️ این نسخه غیرفعال شده است", size=19, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(msg, size=13, color=TEXT_WHITE), ub, b, st_t])), footer_box()); safe_up()
 
-    async def after_lic():
+    async def after_splus_lic():
+        st["platform"] = "soroush"
         try:
             c = get_client(); await c.connect(); boost_sqlite_session(c, SESSION_PATH); st["last_net_ok"] = time.monotonic()
             if await c.is_user_authorized():
@@ -1146,6 +1637,50 @@ async def main(page: ft.Page):
                 await start_bg(c); show_dashboard(); return
         except Exception: pass
         show_phone()
+
+    def show_platform_selector():
+        page.controls.clear()
+        enter_tg = _build_telegram_dashboard(page, did, st, safe_up, make_btn, footer_box, show_platform_selector)
+
+        async def _pick_tg(e):
+            await enter_tg()
+
+        async def _pick_sp(e):
+            await after_splus_lic()
+
+        btn_tg, _ = make_btn("🔵 سلف تلگرام (سلف + بات شیشه‌ای)", _pick_tg, bgcolor="#0284C7", height=58)
+        btn_sp, _ = make_btn("🟢 سلف سروش پلاس", _pick_sp, bgcolor=RED_PRIMARY, height=58)
+
+        center_card = ft.Container(
+            bgcolor=BG_CARD,
+            padding=22,
+            border_radius=ft.BorderRadius.all(18),
+            border=ft.Border.all(1.5, BORDER_ACTIVE),
+            content=ft.Column(
+                spacing=14,
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                controls=[
+                    ft.Text("انتخاب پلتفرم V3X", size=21, weight=ft.FontWeight.BOLD, color=TEXT_WHITE, text_align=ft.TextAlign.CENTER),
+                    ft.Text("لایسنس تایید شد ✅ — یکی از گزینه‌های زیر را انتخاب کنید:", size=12, color=TEXT_MUTED, text_align=ft.TextAlign.CENTER),
+                    btn_tg,
+                    btn_sp,
+                ],
+            ),
+        )
+        page.add(
+            ft.Container(
+                expand=True,
+                padding=ft.Padding.symmetric(vertical=70, horizontal=8),
+                alignment=ft.Alignment.CENTER,
+                content=center_card,
+            ),
+            footer_box(),
+        )
+        safe_up()
+
+    async def after_lic():
+        show_platform_selector()
 
     def show_license(msg: str = ""):
         page.controls.clear()
@@ -2731,7 +3266,7 @@ async def main(page: ft.Page):
         nav = {"chats": b1, "multi": b2, "turbo": b3, "clock": b4, "chan_bot": b_ch, "grp_bot": b_gb}
 
         top_controls = [
-            ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#F59E0B" if is_ultra else BORDER_ACTIVE), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=8, controls=[ft.Text(plan_title, size=17, weight=ft.FontWeight.BOLD, color="#F59E0B" if is_ultra else RED_NEON), conn_badge]), ob])),
+            ft.Container(bgcolor=BG_CARD, padding=10, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, "#F59E0B" if is_ultra else BORDER_ACTIVE), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Row(spacing=6, controls=[ft.Text(plan_title, size=16, weight=ft.FontWeight.BOLD, color="#F59E0B" if is_ultra else RED_NEON), conn_badge]), ft.Row(spacing=2, controls=[make_btn("🔄 پلتفرم", lambda e: show_platform_selector(), color="#38BDF8", kind="text")[0], ob])])),
             ft.Row(spacing=5, controls=[b1, b2]),
             ft.Row(spacing=5, controls=[b3, b4]),
             ft.Row(spacing=5, controls=[b_ch, b_gb]),
