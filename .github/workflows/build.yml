@@ -116,6 +116,7 @@ jobs:
               "--no-cache-dir",
               "--target", str(pkg_dir),
               "splusthon",
+              "telethon",
           ])
 
           android_wheel_pkgs = set()
