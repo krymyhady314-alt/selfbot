@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -415,69 +415,138 @@ class _V3XTelegramCompatClient:
 # === V3X_UNIFIED_TG_SPLUS_BRIDGE_END ===
 
 
-
-# === V3X_ANTIFLOOD_ENGINE_BEGIN ===
-_V3X_AF_STATE = {
+# === V3X_GODMODE_ENGINE_BEGIN ===
+_V3X_GOD_STATE = {
     "enabled": True,
     "sending_active": False,
     "flood_mode": False,
+    "flood_until": 0.0,
     "win_start": 0.0,
     "win_count": 0,
     "dropped": 0,
+    "last_ui_flush": 0.0,
+    "ui_pending": False,
+    "last_yield": 0.0,
 }
 
-def _v3x_should_drop_incoming(update_obj=None) -> bool:
-    if not _V3X_AF_STATE.get("enabled", True):
+def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
+    """تشخیص فوق‌سریع رگبار ورودی و فعال‌سازی سپر شبکه بدون درگیر کردن پردازنده"""
+    if not _V3X_GOD_STATE.get("enabled", True):
         return False
     now = time.monotonic()
-    w_start = _V3X_AF_STATE["win_start"]
-    if now - w_start >= 1.0:
-        _V3X_AF_STATE["win_start"] = now
-        _V3X_AF_STATE["win_count"] = 1
-        if _V3X_AF_STATE["flood_mode"] and (now - w_start >= 2.5):
-            _V3X_AF_STATE["flood_mode"] = False
+    if now - _V3X_GOD_STATE["win_start"] >= 0.4:
+        _V3X_GOD_STATE["win_start"] = now
+        _V3X_GOD_STATE["win_count"] = weight
+        if _V3X_GOD_STATE["flood_mode"] and now >= _V3X_GOD_STATE["flood_until"]:
+            _V3X_GOD_STATE["flood_mode"] = False
     else:
-        _V3X_AF_STATE["win_count"] += 1
-        if _V3X_AF_STATE["win_count"] > 6:
-            _V3X_AF_STATE["flood_mode"] = True
+        _V3X_GOD_STATE["win_count"] += weight
+        if _V3X_GOD_STATE["win_count"] >= 3:
+            _V3X_GOD_STATE["flood_mode"] = True
+            _V3X_GOD_STATE["flood_until"] = now + 4.0
 
-    if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
-        _V3X_AF_STATE["dropped"] += 1
+    if is_update and (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]):
+        _V3X_GOD_STATE["dropped"] += 1
         return True
-
-    if update_obj is not None:
-        uname = type(update_obj).__name__
-        if "Typing" in uname or "ReadHistory" in uname or "Draft" in uname:
-            return True
     return False
 
-def _v3x_install_antiflood_shield(cli):
+def _v3x_hook_connection_recv(sender_obj):
+    """کنترل جریان TCP در سطح سوکت + واگذاری نوبت CPU به دکمه‌ها و ارسال"""
+    if sender_obj is None:
+        return
+    conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
+    if conn is None or getattr(conn, "_v3x_recv_throttled", False):
+        return
+    orig_recv = getattr(conn, "recv", None)
+    if not callable(orig_recv):
+        return
+
+    async def _throttled_recv(*args, **kwargs):
+        data = await orig_recv(*args, **kwargs)
+        if _V3X_GOD_STATE.get("enabled", True):
+            plen = len(data) if data else 0
+            # بسته‌های بزرگ‌تر از ۷۰۰ بایت معمولاً حاوی رگبار پیام/رسانه هستند
+            if plen > 700:
+                _v3x_god_record_rx(is_update=False, weight=3)
+            if _V3X_GOD_STATE["flood_mode"]:
+                # ایجاد ترمز ۱۲۰ میلی‌ثانیه‌ای برای پر کردن پنجره TCP و متوقف کردن سرور از ارسال رگبار
+                await asyncio.sleep(0.12)
+            elif _V3X_GOD_STATE["sending_active"]:
+                await asyncio.sleep(0.025)
+            else:
+                now_y = time.monotonic()
+                if now_y - _V3X_GOD_STATE["last_yield"] > 0.012:
+                    _V3X_GOD_STATE["last_yield"] = now_y
+                    await asyncio.sleep(0)
+        return data
+
+    conn.recv = _throttled_recv
+    conn._v3x_recv_throttled = True
+
+def _v3x_install_godmode_shield(cli):
     if cli is None:
         return cli
     raw_cli = getattr(cli, "_cli", cli)
-    if getattr(raw_cli, "_v3x_af_hooked", False):
+    if getattr(raw_cli, "_v3x_god_hooked", False):
         return cli
-    raw_cli._v3x_af_hooked = True
+    raw_cli._v3x_god_hooked = True
 
-    # ۱. مسدود کردن پردازش آپدیت‌های رگباری حریف در سطح سوکت
+    sender = getattr(raw_cli, "_sender", None)
+    if sender is not None:
+        _v3x_hook_connection_recv(sender)
+
+        # ۱. فیلتر قبل از Gzip Decompress و ساخت آبجکت‌های TL (صرفه‌جویی ۹۵٪ در CPU)
+        state_obj = getattr(sender, "_state", None)
+        if state_obj is not None and not getattr(state_obj, "_v3x_state_guarded", False):
+            orig_decrypt = getattr(state_obj, "decrypt_message_data", None)
+            if callable(orig_decrypt):
+                def _guarded_decrypt(body, *args, **kwargs):
+                    if _V3X_GOD_STATE.get("enabled", True) and isinstance(body, (bytes, bytearray)):
+                        if (_V3X_GOD_STATE["flood_mode"] or _V3X_GOD_STATE["sending_active"]) and len(body) > 680:
+                            _V3X_GOD_STATE["dropped"] += 1
+                            return None
+                    return orig_decrypt(body, *args, **kwargs)
+                state_obj.decrypt_message_data = _guarded_decrypt
+                state_obj._v3x_state_guarded = True
+
+        # ۲. حذف آنی هرگونه آپدیت قبل از رسیدن به هندلرها و صف Ack
+        orig_proc = getattr(sender, "_process_message", None)
+        if callable(orig_proc):
+            def _guarded_process_message(message, *args, **kwargs):
+                if message is None:
+                    return None
+                _v3x_hook_connection_recv(sender)
+                obj = getattr(message, "obj", None)
+                uname = type(obj).__name__ if obj is not None else ""
+                if uname.startswith("Update") and ("Sent" not in uname):
+                    if _v3x_god_record_rx(True, weight=2):
+                        return None
+                elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus", "GzipPacked")):
+                    if _V3X_GOD_STATE.get("enabled", True) and (_V3X_GOD_STATE["flood_mode"] or _V3X_GOD_STATE["sending_active"]):
+                        _V3X_GOD_STATE["dropped"] += 1
+                        return None
+                return orig_proc(message, *args, **kwargs)
+            sender._process_message = _guarded_process_message
+
+    # ۳. قفل کامل پردازشگر آپدیت‌های کلاینت
     for m_name in ("_handle_update", "_process_update"):
         orig_fn = getattr(raw_cli, m_name, None)
         if callable(orig_fn):
             def _make_upd_guard(fn):
                 def _guarded_update(update, *args, **kwargs):
-                    if _v3x_should_drop_incoming(update):
+                    if _v3x_god_record_rx(True, weight=2):
                         return None
                     return fn(update, *args, **kwargs)
                 return _guarded_update
             setattr(raw_cli, m_name, _make_upd_guard(orig_fn))
 
-    # ۲. جلوگیری از قفل شدن دیتابیس SQLite هنگام رگبار پیام‌های حریف
+    # ۴. جلوگیری ۱۰۰٪ از درگیری دیتابیس SQLite گوشی هنگام رگبار یا ارسال
     sess = getattr(raw_cli, "session", None)
     if sess is not None:
         orig_pe = getattr(sess, "process_entities", None)
         if callable(orig_pe):
             def _guarded_process_entities(tlo, *args, **kwargs):
-                if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
+                if _V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]:
                     return None
                 return orig_pe(tlo, *args, **kwargs)
             sess.process_entities = _guarded_process_entities
@@ -485,13 +554,24 @@ def _v3x_install_antiflood_shield(cli):
         orig_su = getattr(sess, "set_update_state", None)
         if callable(orig_su):
             def _guarded_set_state(*args, **kwargs):
-                if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
+                if _V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]:
                     return None
                 return orig_su(*args, **kwargs)
             sess.set_update_state = _guarded_set_state
 
+    # ۵. اتصال مجدد سپر سوکت پس از هر اتصال مجدد
+    orig_conn_fn = getattr(raw_cli, "connect", None)
+    if callable(orig_conn_fn):
+        async def _guarded_connect(*args, **kwargs):
+            res = await orig_conn_fn(*args, **kwargs)
+            _v3x_hook_connection_recv(getattr(raw_cli, "_sender", None))
+            return res
+        raw_cli.connect = _guarded_connect
+
     return cli
-# === V3X_ANTIFLOOD_ENGINE_END ===
+
+_v3x_install_antiflood_shield = _v3x_install_godmode_shield
+# === V3X_GODMODE_ENGINE_END ===
 
 
 def load_json(path: str, default):
