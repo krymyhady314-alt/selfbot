@@ -546,6 +546,7 @@ def _v3x_install_godmode_shield(cli):
 
     return cli
 
+_V3X_AF_STATE = _V3X_GOD_STATE
 _v3x_install_antiflood_shield = _v3x_install_godmode_shield
 # === V3X_GODMODE_ENGINE_END ===
 
@@ -900,7 +901,7 @@ async def main(page: ft.Page):
                 page.update()
                 return
             now_u = time.monotonic()
-            if (_V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]) and (now_u - st.get("_last_page_up", 0.0) < 0.22):
+            if (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]) and (now_u - st.get("_last_page_up", 0.0) < 0.22):
                 return
             st["_last_page_up"] = now_u
             page.update()
@@ -914,7 +915,7 @@ async def main(page: ft.Page):
 
     def log(txt: str, col: str = TEXT_MUTED):
         now_lg = time.monotonic()
-        if (_V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]) and col != RED_NEON and (now_lg - st.get("_last_lg_ts", 0.0) < 0.75):
+        if (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]) and col != RED_NEON and (now_lg - st.get("_last_lg_ts", 0.0) < 0.75):
             return
         st["_last_lg_ts"] = now_lg
         if st["turbo_running"] or st["multi_running"]: return
@@ -1193,7 +1194,7 @@ async def main(page: ft.Page):
         return members, cands
 
     async def _call_send(fn, peer, txt: str, rep=None):
-        _V3X_AF_STATE["sending_active"] = True
+        _V3X_GOD_STATE["sending_active"] = True
         if rep is not None:
             for kw in ("reply_to", "reply_to_msg_id", "reply_to_message_id"):
                 try:
