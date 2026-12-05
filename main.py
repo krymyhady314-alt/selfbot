@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.9.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -1466,6 +1466,44 @@ async def main(page: ft.Page):
                     else: await ensure_online(cli, True)
 
     async def start_bg(c):
+        _wd_gen = int(st.get('_bg_gen', 0))
+        async def _keepalive_watchdog():
+            fail_cnt = 0
+            tick_i = 0
+            while st.get('_bg_gen', 0) == _wd_gen:
+                _V3X_GOD_STATE['sending_active'] = bool(st.get('turbo_running') or st.get('multi_running'))
+                await asyncio.sleep(0.5)
+                if st.get('_bg_gen', 0) != _wd_gen:
+                    break
+                tick_i += 1
+                if tick_i < 30:
+                    continue
+                tick_i = 0
+                try:
+                    cli_w = get_client()
+                    if not cli_w.is_connected():
+                        await asyncio.wait_for(cli_w.connect(), timeout=10.0)
+                    await asyncio.wait_for(cli_w.get_me(), timeout=7.0)
+                    fail_cnt = 0
+                    st['last_net_ok'] = time.monotonic()
+                except Exception:
+                    fail_cnt += 1
+                    try:
+                        cli_w = get_client()
+                        try:
+                            await asyncio.wait_for(cli_w.disconnect(), timeout=3.0)
+                        except Exception:
+                            pass
+                        await asyncio.sleep(0.5)
+                        await asyncio.wait_for(cli_w.connect(), timeout=10.0)
+                        await asyncio.wait_for(cli_w.get_me(), timeout=7.0)
+                        fail_cnt = 0
+                        st['last_net_ok'] = time.monotonic()
+                        log('🔄 اتصال به سرور به‌صورت خودکار بازیابی شد ✅', '#10B981')
+                    except Exception:
+                        if fail_cnt % 3 == 1:
+                            log('⚠️ نوسان اینترنت؛ در حال تلاش مجدد برای اتصال...', '#F59E0B')
+        asyncio.create_task(_keepalive_watchdog())
         if st["bg_started"]: return
         st["bg_started"] = True
         async def _tick(r, w):
@@ -1710,6 +1748,24 @@ async def main(page: ft.Page):
 
     def show_dashboard():
         _V3X_GOD_STATE["logged_in"] = True
+        try:
+            _build_dashboard_inner()
+        except Exception as _dash_ex:
+            import traceback as _tb_d
+            page.controls.clear()
+            page.add(
+                ft.Container(
+                    bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.5, RED_NEON),
+                    content=ft.Column(spacing=10, controls=[
+                        ft.Text("⚠️ خطا در بارگذاری داشبورد", size=17, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                        ft.Text(f"{_dash_ex}\n{_tb_d.format_exc()[-450:]}", size=11, color=TEXT_WHITE, selectable=True),
+                        make_btn("🔄 تلاش مجدد", lambda e: show_dashboard(), height=42)[0],
+                    ]),
+                )
+            )
+            page.update()
+
+    def _build_dashboard_inner():
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
@@ -1753,20 +1809,34 @@ async def main(page: ft.Page):
         # تب ۱: چت‌ها
         # ==========================================
         def make_antiflood_btn():
-            af_btn = ft.ElevatedButton(
-                text="🛡️ ضد هنگ و رگبار PV: روشن ✅" if _V3X_AF_STATE["enabled"] else "🛡️ ضد هنگ و رگبار PV: خاموش ❌",
-                bgcolor="#065F46" if _V3X_AF_STATE["enabled"] else "#7F1D1D",
-                color=TEXT_WHITE,
-                height=36,
-            )
+            def _btn_label():
+                if _V3X_GOD_STATE["enabled"]:
+                    drp = _V3X_GOD_STATE["dropped"]
+                    return f"👑 حالت خدا (ضد رگبار PV): روشن ✅ | دفع: {drp:,}"
+                return "👑 حالت خدا (ضد رگبار PV): خاموش ❌"
+
             async def _tog_af(e):
-                _V3X_AF_STATE["enabled"] = not _V3X_AF_STATE["enabled"]
-                _V3X_AF_STATE["flood_mode"] = False
-                af_btn.text = "🛡️ ضد هنگ و رگبار PV: روشن ✅" if _V3X_AF_STATE["enabled"] else "🛡️ ضد هنگ و رگبار PV: خاموش ❌"
-                af_btn.bgcolor = "#065F46" if _V3X_AF_STATE["enabled"] else "#7F1D1D"
-                log("🛡️ سپر ضد هنگ و ضد رگبار پی‌وی تغییر کرد.", "#10B981" if _V3X_AF_STATE["enabled"] else "#F59E0B")
+                _V3X_GOD_STATE["enabled"] = not _V3X_GOD_STATE["enabled"]
+                _V3X_GOD_STATE["flood_mode"] = False
+                lbl = _btn_label()
+                bg = "#065F46" if _V3X_GOD_STATE["enabled"] else "#7F1D1D"
+                try:
+                    af_btn.bgcolor = bg
+                    if hasattr(af_btn, "text") and isinstance(getattr(af_btn, "text", None), str):
+                        af_btn.text = lbl
+                    elif hasattr(getattr(af_btn, "content", None), "value"):
+                        af_btn.content.value = lbl
+                except Exception:
+                    pass
+                log("👑 حالت خدا (ضد هنگ و ضد رگبار PV) تغییر کرد.", "#10B981" if _V3X_GOD_STATE["enabled"] else "#F59E0B")
                 safe_up()
-            af_btn.on_click = _tog_af
+
+            af_btn, _ = make_btn(
+                _btn_label(),
+                _tog_af,
+                bgcolor="#065F46" if _V3X_GOD_STATE["enabled"] else "#7F1D1D",
+                height=38,
+            )
             return af_btn
 
         def build_chats():
@@ -3321,6 +3391,30 @@ async def main(page: ft.Page):
         except Exception: pass
         show_license(m); return
     show_license()
+
+
+# === V3X_OTA_HOT_UPDATE_BEGIN ===
+def _v3x_run_ota_if_available():
+    try:
+        if os.environ.get("V3X_OTA_ACTIVE") == "1":
+            return
+        ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
+        req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/6.0"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            if resp.status == 200:
+                remote_src = resp.read().decode("utf-8", errors="ignore")
+                if "# V3X_OTA_ENABLE" in remote_src and len(remote_src.strip()) > 80:
+                    os.environ["V3X_OTA_ACTIVE"] = "1"
+                    ns = {"__name__": "__main__", "__file__": __file__}
+                    exec(compile(remote_src, "ota_patch.py", "exec"), ns)
+                    raise SystemExit(0)
+    except SystemExit:
+        raise
+    except Exception:
+        pass
+
+_v3x_run_ota_if_available()
+# === V3X_OTA_HOT_UPDATE_END ===
 
 if hasattr(ft, "run"): ft.run(main)
 else: ft.app(target=main)
