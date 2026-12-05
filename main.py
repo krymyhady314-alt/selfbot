@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.0.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -546,6 +546,7 @@ def _v3x_install_godmode_shield(cli):
 
     return cli
 
+_V3X_GOD_STATE = _V3X_GOD_STATE
 _V3X_AF_STATE = _V3X_GOD_STATE
 _v3x_install_antiflood_shield = _v3x_install_godmode_shield
 # === V3X_GODMODE_ENGINE_END ===
@@ -3399,9 +3400,11 @@ def _v3x_run_ota_if_available():
     try:
         if os.environ.get("V3X_OTA_ACTIVE") == "1":
             return
+        import ssl as _ota_ssl
+        ctx = _ota_ssl._create_unverified_context()
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
-        req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/6.0"})
-        with urllib.request.urlopen(req, timeout=2.5) as resp:
+        req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/6.1"})
+        with urllib.request.urlopen(req, timeout=6.0, context=ctx) as resp:
             if resp.status == 200:
                 remote_src = resp.read().decode("utf-8", errors="ignore")
                 if "# V3X_OTA_ENABLE" in remote_src and len(remote_src.strip()) > 80:
