@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -415,6 +415,85 @@ class _V3XTelegramCompatClient:
 # === V3X_UNIFIED_TG_SPLUS_BRIDGE_END ===
 
 
+
+# === V3X_ANTIFLOOD_ENGINE_BEGIN ===
+_V3X_AF_STATE = {
+    "enabled": True,
+    "sending_active": False,
+    "flood_mode": False,
+    "win_start": 0.0,
+    "win_count": 0,
+    "dropped": 0,
+}
+
+def _v3x_should_drop_incoming(update_obj=None) -> bool:
+    if not _V3X_AF_STATE.get("enabled", True):
+        return False
+    now = time.monotonic()
+    w_start = _V3X_AF_STATE["win_start"]
+    if now - w_start >= 1.0:
+        _V3X_AF_STATE["win_start"] = now
+        _V3X_AF_STATE["win_count"] = 1
+        if _V3X_AF_STATE["flood_mode"] and (now - w_start >= 2.5):
+            _V3X_AF_STATE["flood_mode"] = False
+    else:
+        _V3X_AF_STATE["win_count"] += 1
+        if _V3X_AF_STATE["win_count"] > 6:
+            _V3X_AF_STATE["flood_mode"] = True
+
+    if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
+        _V3X_AF_STATE["dropped"] += 1
+        return True
+
+    if update_obj is not None:
+        uname = type(update_obj).__name__
+        if "Typing" in uname or "ReadHistory" in uname or "Draft" in uname:
+            return True
+    return False
+
+def _v3x_install_antiflood_shield(cli):
+    if cli is None:
+        return cli
+    raw_cli = getattr(cli, "_cli", cli)
+    if getattr(raw_cli, "_v3x_af_hooked", False):
+        return cli
+    raw_cli._v3x_af_hooked = True
+
+    # ۱. مسدود کردن پردازش آپدیت‌های رگباری حریف در سطح سوکت
+    for m_name in ("_handle_update", "_process_update"):
+        orig_fn = getattr(raw_cli, m_name, None)
+        if callable(orig_fn):
+            def _make_upd_guard(fn):
+                def _guarded_update(update, *args, **kwargs):
+                    if _v3x_should_drop_incoming(update):
+                        return None
+                    return fn(update, *args, **kwargs)
+                return _guarded_update
+            setattr(raw_cli, m_name, _make_upd_guard(orig_fn))
+
+    # ۲. جلوگیری از قفل شدن دیتابیس SQLite هنگام رگبار پیام‌های حریف
+    sess = getattr(raw_cli, "session", None)
+    if sess is not None:
+        orig_pe = getattr(sess, "process_entities", None)
+        if callable(orig_pe):
+            def _guarded_process_entities(tlo, *args, **kwargs):
+                if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
+                    return None
+                return orig_pe(tlo, *args, **kwargs)
+            sess.process_entities = _guarded_process_entities
+
+        orig_su = getattr(sess, "set_update_state", None)
+        if callable(orig_su):
+            def _guarded_set_state(*args, **kwargs):
+                if _V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]:
+                    return None
+                return orig_su(*args, **kwargs)
+            sess.set_update_state = _guarded_set_state
+
+    return cli
+# === V3X_ANTIFLOOD_ENGINE_END ===
+
+
 def load_json(path: str, default):
     try:
         if os.path.exists(path):
@@ -518,7 +597,7 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str
 
 def create_splus_client(sess_path: str = SESSION_PATH):
     if sess_path == TG_SESSION_PATH or "v3x_tg_" in os.path.basename(sess_path):
-        return _V3XTelegramCompatClient(sess_path)
+        return _v3x_install_antiflood_shield(_V3XTelegramCompatClient(sess_path))
     import splusthon
     cls = next((getattr(splusthon, n) for n in ("SPlusClient", "Client", "SoroushClient", "UserClient") if inspect.isclass(getattr(splusthon, n, None))), None)
     if cls is None and hasattr(splusthon, "__path__"):
@@ -532,7 +611,7 @@ def create_splus_client(sess_path: str = SESSION_PATH):
     try: c = cls(sess_path, connection_retries=-1, retry_delay=1, auto_reconnect=True)
     except TypeError: c = cls(sess_path)
     boost_sqlite_session(c, sess_path)
-    return c
+    return _v3x_install_antiflood_shield(c)
 
 async def apply_profile_name(c, first: str, last: str):
     fn = getattr(c, "update_profile", None)
@@ -760,8 +839,14 @@ async def main(page: ft.Page):
     conn_badge = ft.Text("🟢 متصل", size=12, color="#10B981", weight=ft.FontWeight.W_600)
 
     def safe_up():
-        try: page.update()
-        except Exception: pass
+        try:
+            now_u = time.monotonic()
+            if (_V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]) and (now_u - st.get("_last_page_up", 0.0) < 0.22):
+                return
+            st["_last_page_up"] = now_u
+            page.update()
+        except Exception:
+            pass
 
     def up_ctrl(c):
         try:
@@ -769,6 +854,10 @@ async def main(page: ft.Page):
         except Exception: pass
 
     def log(txt: str, col: str = TEXT_MUTED):
+        now_lg = time.monotonic()
+        if (_V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]) and col != RED_NEON and (now_lg - st.get("_last_lg_ts", 0.0) < 0.75):
+            return
+        st["_last_lg_ts"] = now_lg
         if st["turbo_running"] or st["multi_running"]: return
         logs.controls.insert(0, ft.Text(f"[{time.strftime('%H:%M:%S')}] {txt}", size=11, color=col))
         del logs.controls[10:]
@@ -1045,6 +1134,7 @@ async def main(page: ft.Page):
         return members, cands
 
     async def _call_send(fn, peer, txt: str, rep=None):
+        _V3X_AF_STATE["sending_active"] = True
         if rep is not None:
             for kw in ("reply_to", "reply_to_msg_id", "reply_to_message_id"):
                 try:
@@ -1568,6 +1658,23 @@ async def main(page: ft.Page):
         # ==========================================
         # تب ۱: چت‌ها
         # ==========================================
+        def make_antiflood_btn():
+            af_btn = ft.ElevatedButton(
+                text="🛡️ ضد هنگ و رگبار PV: روشن ✅" if _V3X_AF_STATE["enabled"] else "🛡️ ضد هنگ و رگبار PV: خاموش ❌",
+                bgcolor="#065F46" if _V3X_AF_STATE["enabled"] else "#7F1D1D",
+                color=TEXT_WHITE,
+                height=36,
+            )
+            async def _tog_af(e):
+                _V3X_AF_STATE["enabled"] = not _V3X_AF_STATE["enabled"]
+                _V3X_AF_STATE["flood_mode"] = False
+                af_btn.text = "🛡️ ضد هنگ و رگبار PV: روشن ✅" if _V3X_AF_STATE["enabled"] else "🛡️ ضد هنگ و رگبار PV: خاموش ❌"
+                af_btn.bgcolor = "#065F46" if _V3X_AF_STATE["enabled"] else "#7F1D1D"
+                log("🛡️ سپر ضد هنگ و ضد رگبار پی‌وی تغییر کرد.", "#10B981" if _V3X_AF_STATE["enabled"] else "#F59E0B")
+                safe_up()
+            af_btn.on_click = _tog_af
+            return af_btn
+
         def build_chats():
             tb = ft.TextField(label="آیدی یا شناسه چت", value=st["active_target"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: set_tgt(e.control.value or ""))
             cc, mc = ft.Column(spacing=6, height=160, scroll=ft.ScrollMode.AUTO), ft.Column(spacing=6, height=175, scroll=ft.ScrollMode.AUTO)
