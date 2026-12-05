@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "5.9.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -418,6 +418,7 @@ class _V3XTelegramCompatClient:
 # === V3X_GODMODE_ENGINE_BEGIN ===
 _V3X_GOD_STATE = {
     "enabled": True,
+    "logged_in": False,
     "sending_active": False,
     "flood_mode": False,
     "flood_until": 0.0,
@@ -430,20 +431,20 @@ _V3X_GOD_STATE = {
 }
 
 def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
-    """تشخیص فوق‌سریع رگبار ورودی و فعال‌سازی سپر شبکه بدون درگیر کردن پردازنده"""
-    if not _V3X_GOD_STATE.get("enabled", True):
+    """فقط پس از تکمیل ورود کاربر فعال می‌شود تا پاسخ کد تایید هرگز مسدود نشود"""
+    if not _V3X_GOD_STATE.get("enabled", True) or not _V3X_GOD_STATE.get("logged_in", False):
         return False
     now = time.monotonic()
-    if now - _V3X_GOD_STATE["win_start"] >= 0.4:
+    if now - _V3X_GOD_STATE["win_start"] >= 0.45:
         _V3X_GOD_STATE["win_start"] = now
         _V3X_GOD_STATE["win_count"] = weight
         if _V3X_GOD_STATE["flood_mode"] and now >= _V3X_GOD_STATE["flood_until"]:
             _V3X_GOD_STATE["flood_mode"] = False
     else:
         _V3X_GOD_STATE["win_count"] += weight
-        if _V3X_GOD_STATE["win_count"] >= 3:
+        if _V3X_GOD_STATE["win_count"] >= 4:
             _V3X_GOD_STATE["flood_mode"] = True
-            _V3X_GOD_STATE["flood_until"] = now + 4.0
+            _V3X_GOD_STATE["flood_until"] = now + 3.5
 
     if is_update and (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]):
         _V3X_GOD_STATE["dropped"] += 1
@@ -451,7 +452,6 @@ def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
     return False
 
 def _v3x_hook_connection_recv(sender_obj):
-    """کنترل جریان TCP در سطح سوکت + واگذاری نوبت CPU به دکمه‌ها و ارسال"""
     if sender_obj is None:
         return
     conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
@@ -463,19 +463,14 @@ def _v3x_hook_connection_recv(sender_obj):
 
     async def _throttled_recv(*args, **kwargs):
         data = await orig_recv(*args, **kwargs)
-        if _V3X_GOD_STATE.get("enabled", True):
-            plen = len(data) if data else 0
-            # بسته‌های بزرگ‌تر از ۷۰۰ بایت معمولاً حاوی رگبار پیام/رسانه هستند
-            if plen > 700:
-                _v3x_god_record_rx(is_update=False, weight=3)
+        if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
             if _V3X_GOD_STATE["flood_mode"]:
-                # ایجاد ترمز ۱۲۰ میلی‌ثانیه‌ای برای پر کردن پنجره TCP و متوقف کردن سرور از ارسال رگبار
-                await asyncio.sleep(0.12)
+                await asyncio.sleep(0.085)
             elif _V3X_GOD_STATE["sending_active"]:
-                await asyncio.sleep(0.025)
+                await asyncio.sleep(0.015)
             else:
                 now_y = time.monotonic()
-                if now_y - _V3X_GOD_STATE["last_yield"] > 0.012:
+                if now_y - _V3X_GOD_STATE["last_yield"] > 0.015:
                     _V3X_GOD_STATE["last_yield"] = now_y
                     await asyncio.sleep(0)
         return data
@@ -494,59 +489,41 @@ def _v3x_install_godmode_shield(cli):
     sender = getattr(raw_cli, "_sender", None)
     if sender is not None:
         _v3x_hook_connection_recv(sender)
-
-        # ۱. فیلتر قبل از Gzip Decompress و ساخت آبجکت‌های TL (صرفه‌جویی ۹۵٪ در CPU)
-        state_obj = getattr(sender, "_state", None)
-        if state_obj is not None and not getattr(state_obj, "_v3x_state_guarded", False):
-            orig_decrypt = getattr(state_obj, "decrypt_message_data", None)
-            if callable(orig_decrypt):
-                def _guarded_decrypt(body, *args, **kwargs):
-                    if _V3X_GOD_STATE.get("enabled", True) and isinstance(body, (bytes, bytearray)):
-                        if (_V3X_GOD_STATE["flood_mode"] or _V3X_GOD_STATE["sending_active"]) and len(body) > 680:
-                            _V3X_GOD_STATE["dropped"] += 1
-                            return None
-                    return orig_decrypt(body, *args, **kwargs)
-                state_obj.decrypt_message_data = _guarded_decrypt
-                state_obj._v3x_state_guarded = True
-
-        # ۲. حذف آنی هرگونه آپدیت قبل از رسیدن به هندلرها و صف Ack
         orig_proc = getattr(sender, "_process_message", None)
         if callable(orig_proc):
             def _guarded_process_message(message, *args, **kwargs):
                 if message is None:
                     return None
                 _v3x_hook_connection_recv(sender)
-                obj = getattr(message, "obj", None)
-                uname = type(obj).__name__ if obj is not None else ""
-                if uname.startswith("Update") and ("Sent" not in uname):
-                    if _v3x_god_record_rx(True, weight=2):
-                        return None
-                elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus", "GzipPacked")):
-                    if _V3X_GOD_STATE.get("enabled", True) and (_V3X_GOD_STATE["flood_mode"] or _V3X_GOD_STATE["sending_active"]):
+                if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
+                    obj = getattr(message, "obj", None)
+                    uname = type(obj).__name__ if obj is not None else ""
+                    if uname.startswith("Update") and ("Sent" not in uname):
+                        if _v3x_god_record_rx(True, weight=1):
+                            return None
+                    elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus")):
                         _V3X_GOD_STATE["dropped"] += 1
                         return None
                 return orig_proc(message, *args, **kwargs)
             sender._process_message = _guarded_process_message
 
-    # ۳. قفل کامل پردازشگر آپدیت‌های کلاینت
     for m_name in ("_handle_update", "_process_update"):
         orig_fn = getattr(raw_cli, m_name, None)
         if callable(orig_fn):
             def _make_upd_guard(fn):
                 def _guarded_update(update, *args, **kwargs):
-                    if _v3x_god_record_rx(True, weight=2):
+                    if _v3x_god_record_rx(True, weight=1):
                         return None
                     return fn(update, *args, **kwargs)
                 return _guarded_update
             setattr(raw_cli, m_name, _make_upd_guard(orig_fn))
 
-    # ۴. جلوگیری ۱۰۰٪ از درگیری دیتابیس SQLite گوشی هنگام رگبار یا ارسال
     sess = getattr(raw_cli, "session", None)
     if sess is not None:
         orig_pe = getattr(sess, "process_entities", None)
         if callable(orig_pe):
             def _guarded_process_entities(tlo, *args, **kwargs):
-                if _V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]:
+                if _V3X_GOD_STATE.get("logged_in", False) and (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]):
                     return None
                 return orig_pe(tlo, *args, **kwargs)
             sess.process_entities = _guarded_process_entities
@@ -554,12 +531,11 @@ def _v3x_install_godmode_shield(cli):
         orig_su = getattr(sess, "set_update_state", None)
         if callable(orig_su):
             def _guarded_set_state(*args, **kwargs):
-                if _V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]:
+                if _V3X_GOD_STATE.get("logged_in", False) and (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]):
                     return None
                 return orig_su(*args, **kwargs)
             sess.set_update_state = _guarded_set_state
 
-    # ۵. اتصال مجدد سپر سوکت پس از هر اتصال مجدد
     orig_conn_fn = getattr(raw_cli, "connect", None)
     if callable(orig_conn_fn):
         async def _guarded_connect(*args, **kwargs):
@@ -920,6 +896,9 @@ async def main(page: ft.Page):
 
     def safe_up():
         try:
+            if not _V3X_GOD_STATE.get("logged_in", False):
+                page.update()
+                return
             now_u = time.monotonic()
             if (_V3X_AF_STATE["sending_active"] or _V3X_AF_STATE["flood_mode"]) and (now_u - st.get("_last_page_up", 0.0) < 0.22):
                 return
@@ -1649,6 +1628,9 @@ async def main(page: ft.Page):
         page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text(f"نسخه {APP_VERSION} | پرو و آلترا هوشمند", size=12, color=TEXT_MUTED), db, cb, kb, btn, inf])), footer_box()); safe_up()
 
     def show_phone(msg: str = ""):
+        _V3X_GOD_STATE["logged_in"] = False
+        _V3X_GOD_STATE["flood_mode"] = False
+        _V3X_GOD_STATE["sending_active"] = False
         page.controls.clear()
         inf = ft.Text(msg, size=13, color="#F59E0B", selectable=True)
         pb = ft.TextField(label="شماره موبایل تلگرام (+98...)" if st.get("platform") == "telegram" else "شماره موبایل سروش‌پلاس", hint_text="+989123456789" if st.get("platform") == "telegram" else "09123456789", keyboard_type=ft.KeyboardType.PHONE, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
@@ -1671,31 +1653,63 @@ async def main(page: ft.Page):
         page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("ورود به تلگرام" if st.get("platform") == "telegram" else "ورود به سروش‌پلاس", size=19, weight=ft.FontWeight.BOLD, color=RED_NEON), pb, btn, inf])), footer_box()); safe_up()
 
     def show_otp():
+        _V3X_GOD_STATE["logged_in"] = False
+        _V3X_GOD_STATE["flood_mode"] = False
+        _V3X_GOD_STATE["sending_active"] = False
         page.controls.clear()
         inf = ft.Text(f"کد تایید به {st['phone']} ارسال شد.", size=13, color=RED_LIGHT)
         cb = ft.TextField(label="کد تایید", hint_text="12345", keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
         pw = ft.TextField(label="رمز دومرحله‌ای", password=True, can_reveal_password=True, visible=st["need_2fa"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE)
+        _fa_en = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
         async def _cf(e):
-            code, pwd = (cb.value or "").strip(), (pw.value or "").strip()
-            if not st["need_2fa"] and len(code) < 4: inf.value, inf.color = "کد تایید را کامل وارد کنید.", RED_NEON; safe_up(); return
-            btn.disabled = True; inf.value, inf.color = "در حال ورود...", RED_LIGHT; safe_up()
+            code = (cb.value or "").translate(_fa_en).strip()
+            pwd = (pw.value or "").strip()
+            if not st["need_2fa"] and len(code) < 4:
+                inf.value, inf.color = "کد تایید را کامل وارد کنید.", RED_NEON
+                page.update(); return
+            btn.disabled = True
+            inf.value, inf.color = "⏳ در حال بررسی کد و ورود...", RED_LIGHT
+            page.update()
             try:
                 c = get_client()
-                if st["need_2fa"]: await c.sign_in(password=pwd)
+                if not c.is_connected():
+                    await asyncio.wait_for(c.connect(), timeout=10.0)
+                if st["need_2fa"]:
+                    await asyncio.wait_for(c.sign_in(password=pwd), timeout=15.0)
                 else:
-                    try: await (c.sign_in(phone=st["phone"], code=code, phone_code_hash=st["hash"]) if st["hash"] else c.sign_in(st["phone"], code))
-                    except TypeError: await c.sign_in(st["phone"], code)
-                btn.disabled = False; boost_sqlite_session(c, _active_paths()[0]); await get_my_ids(c); await start_bg(c); show_dashboard()
+                    try:
+                        coro = c.sign_in(phone=st["phone"], code=code, phone_code_hash=st["hash"]) if st["hash"] else c.sign_in(st["phone"], code)
+                        await asyncio.wait_for(coro, timeout=15.0)
+                    except TypeError:
+                        await asyncio.wait_for(c.sign_in(st["phone"], code), timeout=15.0)
+                btn.disabled = False
+                boost_sqlite_session(c, _active_paths()[0])
+                await get_my_ids(c)
+                await start_bg(c)
+                show_dashboard()
+            except asyncio.TimeoutError:
+                btn.disabled = False
+                inf.value, inf.color = "⚠️ زمان پاسخ سرور تمام شد؛ دوباره روی تایید بزنید.", "#F59E0B"
+                page.update()
             except Exception as ex:
                 btn.disabled = False
-                if "password" in str(ex).lower() or "2fa" in str(ex).lower(): st["need_2fa"], pw.visible = True, True; inf.value, inf.color = "رمز دومرحله‌ای را وارد کنید.", "#F59E0B"
-                else: inf.value, inf.color = f"خطا: {ex}", RED_NEON
-                safe_up()
-        async def _bk(e): show_phone()
-        btn, _ = make_btn("تایید و ورود", _cf, height=46); chg, _ = make_btn("تغییر شماره", _bk, color=TEXT_MUTED, kind="text")
-        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("تایید کد", size=19, weight=ft.FontWeight.BOLD, color=RED_NEON), cb, pw, btn, chg, inf])), footer_box()); safe_up()
+                err_s = str(ex)
+                if "password" in err_s.lower() or "2fa" in err_s.lower():
+                    st["need_2fa"], pw.visible = True, True
+                    inf.value, inf.color = "رمز دومرحله‌ای را وارد کنید.", "#F59E0B"
+                else:
+                    inf.value, inf.color = f"❌ خطا: {err_s}", RED_NEON
+                page.update()
+        async def _bk(e):
+            show_phone()
+        btn, _ = make_btn("تایید و ورود", _cf, height=46)
+        chg, _ = make_btn("تغییر شماره", _bk, color=TEXT_MUTED, kind="text")
+        page.add(ft.Container(bgcolor=BG_CARD, padding=16, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("تایید کد", size=19, weight=ft.FontWeight.BOLD, color=RED_NEON), cb, pw, btn, chg, inf])), footer_box())
+        page.update()
+
 
     def show_dashboard():
+        _V3X_GOD_STATE["logged_in"] = True
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
