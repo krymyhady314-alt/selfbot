@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.0.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.1.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -416,6 +416,8 @@ class _V3XTelegramCompatClient:
 
 
 # === V3X_GODMODE_ENGINE_BEGIN ===
+import gc as _v3x_gc
+
 _V3X_GOD_STATE = {
     "enabled": True,
     "logged_in": False,
@@ -427,11 +429,19 @@ _V3X_GOD_STATE = {
     "dropped": 0,
     "last_ui_flush": 0.0,
     "ui_pending": False,
-    "last_yield": 0.0,
+    "last_gc": 0.0,
 }
 
+def _v3x_maybe_gc():
+    now = time.monotonic()
+    if now - _V3X_GOD_STATE["last_gc"] >= 4.0:
+        _V3X_GOD_STATE["last_gc"] = now
+        try:
+            _v3x_gc.collect(0)
+        except Exception:
+            pass
+
 def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
-    """فقط پس از تکمیل ورود کاربر فعال می‌شود تا پاسخ کد تایید هرگز مسدود نشود"""
     if not _V3X_GOD_STATE.get("enabled", True) or not _V3X_GOD_STATE.get("logged_in", False):
         return False
     now = time.monotonic()
@@ -442,16 +452,46 @@ def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
             _V3X_GOD_STATE["flood_mode"] = False
     else:
         _V3X_GOD_STATE["win_count"] += weight
-        if _V3X_GOD_STATE["win_count"] >= 4:
+        if _V3X_GOD_STATE["win_count"] >= 3:
             _V3X_GOD_STATE["flood_mode"] = True
-            _V3X_GOD_STATE["flood_until"] = now + 3.5
+            _V3X_GOD_STATE["flood_until"] = now + 4.5
 
     if is_update and (_V3X_GOD_STATE["sending_active"] or _V3X_GOD_STATE["flood_mode"]):
-        _V3X_GOD_STATE["dropped"] += 1
+        _V3X_GOD_STATE["dropped"] += weight
+        _v3x_maybe_gc()
         return True
     return False
 
+def _v3x_patch_gzip_zero_ram():
+    """جلوگیری از باز شدن بسته‌های فشرده (GzipPacked) حریف در حافظه رم هنگام اسپم"""
+    for mod_path in ("splusthon.tl.core", "telethon.tl.core"):
+        try:
+            mod = importlib.import_module(mod_path)
+            gz_cls = getattr(mod, "GzipPacked", None)
+            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_patched", False):
+                orig_from_reader = gz_cls.from_reader
+
+                @classmethod
+                def _guarded_from_reader(cls, reader, _orig=orig_from_reader):
+                    if (
+                        _V3X_GOD_STATE.get("enabled", True)
+                        and _V3X_GOD_STATE.get("logged_in", False)
+                        and (_V3X_GOD_STATE["flood_mode"] or _V3X_GOD_STATE["sending_active"])
+                    ):
+                        raw_bytes = reader.tgread_bytes()
+                        del raw_bytes
+                        _V3X_GOD_STATE["dropped"] += 25
+                        _v3x_maybe_gc()
+                        return None
+                    return _orig(reader)
+
+                gz_cls.from_reader = _guarded_from_reader
+                gz_cls._v3x_gz_patched = True
+        except Exception:
+            pass
+
 def _v3x_hook_connection_recv(sender_obj):
+    """بستن پنجره TCP قبل از خواندن بایت‌ها در رم وقتی ارسال فعال نیست"""
     if sender_obj is None:
         return
     conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
@@ -462,18 +502,14 @@ def _v3x_hook_connection_recv(sender_obj):
         return
 
     async def _throttled_recv(*args, **kwargs):
-        data = await orig_recv(*args, **kwargs)
         if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-            if _V3X_GOD_STATE["flood_mode"]:
-                await asyncio.sleep(0.085)
-            elif _V3X_GOD_STATE["sending_active"]:
-                await asyncio.sleep(0.015)
-            else:
-                now_y = time.monotonic()
-                if now_y - _V3X_GOD_STATE["last_yield"] > 0.015:
-                    _V3X_GOD_STATE["last_yield"] = now_y
-                    await asyncio.sleep(0)
-        return data
+            pending_rpcs = len(getattr(sender_obj, "_pending_state", None) or {})
+            if _V3X_GOD_STATE["flood_mode"] and pending_rpcs == 0 and not _V3X_GOD_STATE["sending_active"]:
+                # توقف خواندن از سوکت تا بافر شبکه پر شود و سرور ارسال اسپم حریف را متوقف کند
+                await asyncio.sleep(0.25)
+                _V3X_GOD_STATE["dropped"] += 15
+                _v3x_maybe_gc()
+        return await orig_recv(*args, **kwargs)
 
     conn.recv = _throttled_recv
     conn._v3x_recv_throttled = True
@@ -481,6 +517,7 @@ def _v3x_hook_connection_recv(sender_obj):
 def _v3x_install_godmode_shield(cli):
     if cli is None:
         return cli
+    _v3x_patch_gzip_zero_ram()
     raw_cli = getattr(cli, "_cli", cli)
     if getattr(raw_cli, "_v3x_god_hooked", False):
         return cli
@@ -494,10 +531,12 @@ def _v3x_install_godmode_shield(cli):
             def _guarded_process_message(message, *args, **kwargs):
                 if message is None:
                     return None
+                obj = getattr(message, "obj", None)
+                if obj is None:
+                    return None
                 _v3x_hook_connection_recv(sender)
                 if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-                    obj = getattr(message, "obj", None)
-                    uname = type(obj).__name__ if obj is not None else ""
+                    uname = type(obj).__name__
                     if uname.startswith("Update") and ("Sent" not in uname):
                         if _v3x_god_record_rx(True, weight=1):
                             return None
