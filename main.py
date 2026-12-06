@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.7.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.9.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -972,6 +972,9 @@ async def _v3x_ld_mute_and_archive(raw_c, inp_peer):
         pass
     return ok
 # === V3X_AUTOFORWARD_ENGINE_END ===
+
+
+
 
 
 
@@ -2402,6 +2405,7 @@ async def main(page: ft.Page):
 
 
 
+
         def build_ld_joiner():
             ld_selected = {}
             ld_dialogs = []
@@ -2424,14 +2428,14 @@ async def main(page: ft.Page):
                     return ft.Container(
                         bgcolor=bg,
                         padding=10,
-                        border_radius=10,
+                        border_radius=12,
                         on_click=fn,
                         content=ft.Text(lbl, color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
                     )
 
             ld_stat = ft.Text(
                 "لینکدونی‌ها را تیک بزنید؛ در کل گپ‌ها عضو می‌شود، میوت و بایگانی می‌کند تا پایین فوروارد بزنید.",
-                size=12,
+                size=11,
                 color="#FCA5A5",
             )
             ld_cnt_txt = ft.Text(
@@ -2439,7 +2443,7 @@ async def main(page: ft.Page):
                 size=11,
                 color="#10B981",
             )
-            ld_box_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=150)
+            ld_box_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=135)
 
             def _render_ld_list(q_str: str = ""):
                 q = (q_str or "").strip().lower()
@@ -2631,7 +2635,7 @@ async def main(page: ft.Page):
                         return
 
                     _set_ld_stat(
-                        f"✅ عضویت در {joined_g} گپ و میوت/بایگانی کامل شد! حالا پایین روی «فوروارد خودکار» بزنید.",
+                        f"✅ عضویت در {joined_g} گپ و میوت/بایگانی کامل شد! حالا پایین روی «شروع فوروارد خودکار» بزنید.",
                         "#10B981",
                     )
                 except Exception as f_ex:
@@ -2644,26 +2648,31 @@ async def main(page: ft.Page):
                 ld_state["running"] = False
                 _set_ld_stat("⛔ دستور توقف صادر شد.", "#EF4444")
 
-            btn_load_ld = _ld_btn("📥 دریافت لیست لینکدونی‌ها", _on_load_ld, bg="#1E3A8A", h=38)
-            btn_join_ld = _ld_btn("➕ عضویت در کل گپ‌ها + میوت و بایگانی", _on_start_ld_join, bg="#065F46", h=42)
-            btn_stop_ld = _ld_btn("⛔ توقف", _on_stop_ld, bg="#7F1D1D", h=42)
+            btn_load_ld = _ld_btn("📥 دریافت لینکدونی‌ها", _on_load_ld, bg="#991B1B", h=36)
+            btn_join_ld = _ld_btn("➕ عضویت کل گپ‌ها + میوت و بایگانی", _on_start_ld_join, bg="#065F46", h=40)
+            btn_stop_ld = _ld_btn("⛔ توقف", _on_stop_ld, bg="#7F1D1D", h=40)
 
             return ft.Container(
                 bgcolor="#121217",
-                padding=12,
+                padding=10,
                 border_radius=12,
                 border=ft.Border.all(1.2, "#EF4444"),
                 content=ft.Column(
-                    spacing=8,
+                    spacing=6,
                     controls=[
-                        ft.Text("🔗 عضویت خودکار از لینکدونی‌ها + میوت و بایگانی (مثل اد ممبر)", size=14, weight=ft.FontWeight.BOLD, color="#EF4444"),
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                btn_load_ld,
+                                ft.Text("🔗 عضویت از لینکدونی (مثل اد ممبر)", size=13, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                            ],
+                        ),
                         ld_cnt_txt,
                         ld_stat,
-                        btn_load_ld,
                         ld_search,
                         ft.Container(
                             bgcolor="#18181F",
-                            padding=8,
+                            padding=6,
                             border_radius=10,
                             border=ft.Border.all(1, "#EF4444"),
                             content=ld_box_col,
@@ -4062,7 +4071,7 @@ async def main(page: ft.Page):
                 user_fwd_cfg["running"] = True
                 save_json(FWD_MAIN_CFG_FILE, user_fwd_cfg)
                 fl_lbl.value, fbtn.bgcolor = "⛔ توقف فوروارد خودکار", RED_DARK
-                ft.Column(spacing=10, controls=[build_ld_joiner(), set_fs(f"🚀 فوروارد خودکار با اکانت شما شروع شد (هر {mins} دقیقه)...", "#10B981")])
+                set_fs(f"🚀 فوروارد خودکار با اکانت شما شروع شد (هر {mins} دقیقه)...", "#10B981")
                 log(f"🔄 فوروارد خودکار با اکانت شما فعال شد (هر {mins} دقیقه) ✅", "#10B981")
                 safe_up()
                 asyncio.create_task(_main_account_autofwd_worker())
@@ -4090,7 +4099,7 @@ async def main(page: ft.Page):
                 ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                        build_ld_joiner(), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                             ft.Text("👑 فوروارد خودکار با اکانت شما", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                             rel_fwd_b,
                         ]),
@@ -4251,7 +4260,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.7"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.9"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
