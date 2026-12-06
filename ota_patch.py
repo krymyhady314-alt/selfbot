@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.4.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -879,7 +879,7 @@ async def _v3x_930_split_20_recent(orig_fn):
 
     return pvs + groups + channels
 
-async def _v3x_930_bg_all_for_send(orig_fn, cli_obj):
+async def _v3x_950_bg_all_for_send(orig_fn, cli_obj):
     """دریافت کل گپ‌های فعال و بایگانی در پس‌زمینه برای ارسال فوروارد خودکار بدون ایجاد لگ در صفحه"""
     _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
     out = []
@@ -1142,16 +1142,40 @@ async def _v3x_930_real_join_group(cli_wrap, raw_c, link_s: str):
     return None, "failed", last_err
 # === V3X_V930_ENGINE_END ===
 
-# === V3X_V940_ENGINE_BEGIN ===
-import asyncio as _v3x_940_aio
-import re as _v3x_940_re
+# === V3X_V950_ENGINE_BEGIN ===
+import asyncio as _v3x_950_aio
+import re as _v3x_950_re
 
-_V3X_940_ENTITY_MAP = {}
-_V3X_940_BURST_CNT = 0
+_V3X_950_ENTITY_MAP = {}
+_V3X_950_BURST_CNT = 0
 
-def _v3x_940_register_entity(did, ent=None, inp_ent=None, raw_u=None):
+def _v3x_950_cache_into_client(cli_obj, ent, inp_ent=None):
+    if cli_obj is None or (ent is None and inp_ent is None):
+        return
+    for target_c in (cli_obj, getattr(cli_obj, "_cli", None)):
+        if target_c is None:
+            continue
+        try:
+            sess = getattr(target_c, "session", None)
+            if sess is not None and hasattr(sess, "_entities") and ent is not None:
+                eid = getattr(ent, "id", None)
+                ah = getattr(ent, "access_hash", 0) or 0
+                if eid is not None:
+                    sess._entities.add((eid, ah, getattr(ent, "username", None), getattr(ent, "phone", None), getattr(ent, "title", None) or getattr(ent, "first_name", None)))
+        except Exception:
+            pass
+        try:
+            ec = getattr(target_c, "_entity_cache", None)
+            if ec is not None and inp_ent is not None and hasattr(ec, "add"):
+                ec.add(inp_ent)
+        except Exception:
+            pass
+
+def _v3x_950_register_entity(did, ent=None, inp_ent=None, raw_u=None, cli_obj=None):
     if did is None and ent is None:
         return
+    if cli_obj is not None:
+        _v3x_950_cache_into_client(cli_obj, ent, inp_ent)
     rec = {"entity": ent, "input_entity": inp_ent, "raw": raw_u}
     keys = set()
     if did is not None:
@@ -1168,20 +1192,116 @@ def _v3x_940_register_entity(did, ent=None, inp_ent=None, raw_u=None):
         keys.add(str(raw_u).strip().lower())
     for k in keys:
         if k:
-            _V3X_940_ENTITY_MAP[k] = rec
+            _V3X_950_ENTITY_MAP[k] = rec
 
-def _v3x_940_extract_wait_seconds(err_obj) -> int:
+def _v3x_950_extract_wait_seconds(err_obj) -> int:
     sec = getattr(err_obj, "seconds", None)
     if isinstance(sec, (int, float)) and sec > 0:
         return min(int(sec) + 1, 90)
     msg = str(err_obj)
-    m = _v3x_940_re.search(r"(?:wait|flood|retry|after|seconds?)[^0-9]{0,12}(\d{1,3})", msg, _v3x_940_re.IGNORECASE)
+    m = _v3x_950_re.search(r"(?:wait|flood|retry|after|seconds?)[^0-9]{0,12}(\d{1,3})", msg, _v3x_950_re.IGNORECASE)
     if m:
         return min(int(m.group(1)) + 1, 90)
-    return 18
+    return 15
 
-class _V3X_940_SmartForwardProxy:
-    """مدیریت هوشمند ارسال در کل ۲۰۹+ گپ: رفع خطای آیدی گپ‌های بایگانی + صبر و تلاش مجدد خودکار هنگام FloodWait"""
+async def _v3x_950_bg_all_for_send(orig_fn, cli_obj):
+    """دریافت کل گپ‌های واقعی (صفحه اصلی + بایگانی) با حذف چنل‌های یک‌طرفه و ثبت entity در کش کلاینت"""
+    _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
+    out = []
+    seen = set()
+    try:
+        if cli_obj is not None and not cli_obj.is_connected():
+            try:
+                await _v3x_950_aio.wait_for(cli_obj.connect(), timeout=10.0)
+            except Exception:
+                pass
+
+        # ۱. گپ‌های لیست اصلی از تابع اصلی برنامه
+        try:
+            base_items = await _v3x_950_aio.wait_for(orig_fn(350), timeout=15.0)
+            for d in base_items or []:
+                if isinstance(d, dict):
+                    did = d.get("id") or d.get("chat_id") or d.get("peer_id")
+                    key = str(did) if did is not None else str(d.get("title") or id(d))
+                    if key not in seen:
+                        seen.add(key)
+                        _v3x_950_register_entity(did, d.get("entity"), d.get("input_entity"), d.get("raw"), cli_obj)
+                        out.append(d)
+        except Exception:
+            pass
+
+        # ۲. گپ‌های واقعی داخل پوشه بایگانی (folder=1) با تفکیک دقیق چنل از گپ
+        for target_c in (cli_obj, getattr(cli_obj, "_cli", None)):
+            if target_c is None or not hasattr(target_c, "get_dialogs"):
+                continue
+            try:
+                arch_res = await _v3x_950_aio.wait_for(target_c.get_dialogs(limit=300, folder=1), timeout=10.0)
+                if not arch_res:
+                    continue
+                for d in arch_res:
+                    ent = getattr(d, "entity", None)
+                    inp_e = getattr(d, "input_entity", None)
+                    did = getattr(d, "id", None)
+                    if did is None and ent is not None:
+                        did = getattr(ent, "id", None)
+                    key = str(did) if did is not None else str(id(d))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+
+                    d_raw_type = str(
+                        getattr(d, "type", "")
+                        or getattr(d, "chat_type", "")
+                        or getattr(ent, "type", "")
+                        or type(ent).__name__
+                    ).lower()
+                    is_u = bool(getattr(d, "is_user", False) or ("user" in d_raw_type and "chat" not in d_raw_type and "channel" not in d_raw_type))
+                    is_gr = bool(
+                        getattr(d, "is_group", False)
+                        or getattr(ent, "megagroup", False)
+                        or ("group" in d_raw_type)
+                        or ("supergroup" in d_raw_type)
+                        or (d_raw_type == "chat")
+                    )
+                    is_ch = bool(
+                        (getattr(d, "is_channel", False) or getattr(ent, "broadcast", False) or ("channel" in d_raw_type))
+                        and not is_gr
+                    )
+                    if not is_u and not is_gr and not is_ch:
+                        if isinstance(did, int) and did < 0:
+                            is_gr = True
+                        else:
+                            is_u = True
+
+                    uname = getattr(ent, "username", None)
+                    raw_u = f"@{uname}" if uname else str(did)
+                    ttl = str(getattr(d, "name", None) or getattr(d, "title", None) or key).strip()
+                    _v3x_950_register_entity(did, ent, inp_e, raw_u, cli_obj)
+                    d_type = "channel" if is_ch else ("group" if is_gr else "user")
+                    out.append({
+                        "id": did,
+                        "chat_id": did,
+                        "peer_id": did,
+                        "raw": raw_u,
+                        "title": ttl,
+                        "name": ttl,
+                        "type": d_type,
+                        "kind": d_type,
+                        "is_group": is_gr,
+                        "is_channel": is_ch,
+                        "is_user": is_u,
+                        "entity": ent,
+                        "input_entity": inp_e,
+                    })
+                break
+            except Exception:
+                continue
+    finally:
+        _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+    return out
+
+class _V3X_950_SmartForwardProxy:
+    """پروکسی هوشمند ارسال فوروارد در کل گپ‌های فعال و بایگانی بدون افت تعداد"""
     def __init__(self, real_cli):
         object.__setattr__(self, "_real", real_cli)
 
@@ -1189,64 +1309,77 @@ class _V3X_940_SmartForwardProxy:
         real = object.__getattribute__(self, "_real")
         if item == "_cli":
             inner = getattr(real, "_cli", None)
-            return _V3X_940_SmartForwardProxy(inner) if inner is not None else self
+            return _V3X_950_SmartForwardProxy(inner) if inner is not None else self
 
         if item in ("forward_messages", "send_message"):
             orig_method = getattr(real, item)
 
             async def _smart_send(entity, *args, **kwargs):
-                global _V3X_940_BURST_CNT
+                global _V3X_950_BURST_CNT
                 _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
                 _V3X_GOD_STATE["sending_active"] = True
                 try:
-                    # ساخت فهرست کاندیداهای هدف (موجودیت کش‌شده بایگانی + آیدی اصلی)
+                    try:
+                        if not real.is_connected():
+                            await _v3x_950_aio.wait_for(real.connect(), timeout=10.0)
+                    except Exception:
+                        pass
+
                     targets_to_try = []
-                    rec = None
                     if isinstance(entity, dict):
-                        for cand_k in ("input_entity", "entity", "id", "chat_id", "raw"):
+                        for cand_k in ("entity", "id", "chat_id", "input_entity", "raw"):
                             if entity.get(cand_k) is not None:
                                 targets_to_try.append(entity[cand_k])
                     else:
-                        rec = _V3X_940_ENTITY_MAP.get(str(entity).strip().lower()) or _V3X_940_ENTITY_MAP.get(str(entity))
+                        rec = _V3X_950_ENTITY_MAP.get(str(entity).strip().lower()) or _V3X_950_ENTITY_MAP.get(str(entity))
                         if rec:
-                            for k_r in ("input_entity", "entity", "raw"):
+                            for k_r in ("entity", "input_entity", "raw"):
                                 if rec.get(k_r) is not None:
                                     targets_to_try.append(rec[k_r])
                         targets_to_try.append(entity)
 
-                    # حذف موارد تکراری با حفظ ترتیب
                     uniq_targets = []
                     for t_item in targets_to_try:
                         if not any(t_item is u for u in uniq_targets):
                             uniq_targets.append(t_item)
 
-                    # مکث ضدبلاک بین ارسال‌ها و استراحت کوتاه هر ۲۰ پیام
-                    _V3X_940_BURST_CNT += 1
-                    if _V3X_940_BURST_CNT % 20 == 0:
-                        await _v3x_940_aio.sleep(6.5)
+                    call_args = list(args)
+                    call_kwargs = dict(kwargs)
+                    if item == "forward_messages":
+                        if len(call_args) >= 2 and call_args[1] is not None:
+                            fp = call_args[1]
+                            frec = _V3X_950_ENTITY_MAP.get(str(fp).strip().lower()) or _V3X_950_ENTITY_MAP.get(str(fp))
+                            if frec and frec.get("entity") is not None:
+                                call_args[1] = frec["entity"]
+                        elif "from_peer" in call_kwargs and call_kwargs["from_peer"] is not None:
+                            fp = call_kwargs["from_peer"]
+                            frec = _V3X_950_ENTITY_MAP.get(str(fp).strip().lower()) or _V3X_950_ENTITY_MAP.get(str(fp))
+                            if frec and frec.get("entity") is not None:
+                                call_kwargs["from_peer"] = frec["entity"]
+
+                    _V3X_950_BURST_CNT += 1
+                    if _V3X_950_BURST_CNT % 25 == 0:
+                        await _v3x_950_aio.sleep(5.0)
                     else:
-                        await _v3x_940_aio.sleep(0.95)
+                        await _v3x_950_aio.sleep(0.75)
 
                     last_exc = None
                     for t_cand in uniq_targets:
                         for _attempt in range(3):
                             try:
-                                return await _v3x_940_aio.wait_for(
-                                    orig_method(t_cand, *args, **kwargs),
+                                return await _v3x_950_aio.wait_for(
+                                    orig_method(t_cand, *call_args, **call_kwargs),
                                     timeout=15.0,
                                 )
                             except Exception as ex:
                                 last_exc = ex
                                 es = str(ex).lower()
-                                # خطاهای قطعی گپ بسته یا اخراج‌شده (نیازی به تکرار ندارد)
                                 if any(w in es for w in ("forbidden", "write", "banned", "kicked", "left", "deactivated", "deleted", "admin")):
                                     raise
-                                # خطای محدودیت سرعت سروش‌پلاس -> صبر دقیق و تکرار
                                 if any(w in es for w in ("flood", "wait", "too many", "429", "slowmode", "rate")):
-                                    wait_s = _v3x_940_extract_wait_seconds(ex)
-                                    await _v3x_940_aio.sleep(wait_s)
+                                    wait_s = _v3x_950_extract_wait_seconds(ex)
+                                    await _v3x_950_aio.sleep(wait_s)
                                     continue
-                                # اگر خطای آیدی/موجودیت بود، کاندیدای بعدی (entity/input_entity) امتحان شود
                                 break
                     if last_exc is not None:
                         raise last_exc
@@ -1267,7 +1400,10 @@ class _V3X_940_SmartForwardProxy:
             return await real(request, *args, **kwargs)
         finally:
             _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
-# === V3X_V940_ENGINE_END ===
+# === V3X_V950_ENGINE_END ===
+
+
+
 
 
 
@@ -4391,7 +4527,7 @@ async def main(page: ft.Page):
                 set_fs("⏳ در حال دریافت لیست چت‌های اکانت...", "#F59E0B")
                 safe_up()
                 try:
-                    await asyncio.wait_for(_v3x_930_bg_all_for_send(_orig_fetch_dialogs, get_client()), timeout=25.0)
+                    await asyncio.wait_for(_v3x_950_bg_all_for_send(_orig_fetch_dialogs, get_client()), timeout=25.0)
                     draw_fwd_chats()
                     set_fs(f"✅ {len(st.get('dialogs', []))} چنل، گپ و پی‌وی دریافت شد.", "#10B981")
                 except Exception:
@@ -4411,7 +4547,7 @@ async def main(page: ft.Page):
 
                 parsed_msgs = []
                 try:
-                    main_cli = _V3X_940_SmartForwardProxy(get_client())
+                    main_cli = _V3X_950_SmartForwardProxy(get_client())
                     await ensure_online(main_cli, False)
                     info = st["dialog_entities"].get(cid_str, {})
                     p_main = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
@@ -4457,13 +4593,13 @@ async def main(page: ft.Page):
                 cycle = 0
                 while st.get("fwd_running"):
                     try:
-                        cli = _V3X_940_SmartForwardProxy(get_client())
+                        cli = _V3X_950_SmartForwardProxy(get_client())
                         await ensure_online(cli, False)
                         src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
                         src_mid = int(user_fwd_cfg.get("src_msg_id"))
 
                         if not st.get("dialogs"):
-                            await _v3x_930_bg_all_for_send(_orig_fetch_dialogs, get_client())
+                            await _v3x_950_bg_all_for_send(_orig_fetch_dialogs, get_client())
 
                         info = st["dialog_entities"].get(src_cid, {})
                         src_peer = info.get("input") or info.get("entity") or await resolve_peer(cli, src_cid)
@@ -4496,7 +4632,7 @@ async def main(page: ft.Page):
                                     await asyncio.sleep(min(int(w_m.group(1)) + 1, 20))
                                 elif any(k in err_l for k in ("disconnect", "broken", "reset", "closed", "socket")):
                                     await ensure_online(cli, True)
-                                    cli = _V3X_940_SmartForwardProxy(get_client())
+                                    cli = _V3X_950_SmartForwardProxy(get_client())
                             await asyncio.sleep(0.5)
 
                         cycle += 1
@@ -4726,7 +4862,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.4.0"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.5.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
