@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.4.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -322,7 +322,7 @@ class _V3XTelegramCompatClient:
             return await self._cli.send_file(entity, file, caption=cap)
         return await self._cli.send_file(entity, file)
 
-    async def forward_messages(self, entity, messages, from_peer=None):
+    async def _orig_forward_messages(self, entity, messages, from_peer=None):
         if isinstance(entity, str) and entity.lstrip("-").isdigit():
             entity = int(entity)
         if isinstance(from_peer, str) and from_peer.lstrip("-").isdigit():
@@ -330,6 +330,9 @@ class _V3XTelegramCompatClient:
         if from_peer is not None:
             return await self._cli.forward_messages(entity, messages, from_peer)
         return await self._cli.forward_messages(entity, messages)
+    async def forward_messages(*args, **kwargs):
+        _v = await _orig_forward_messages(*args, **kwargs)
+        return _attach_ld_to_forward_view(_v)
 
     async def get_permissions(self, entity, user):
         if isinstance(entity, str) and entity.lstrip("-").isdigit():
@@ -819,7 +822,7 @@ import importlib as _v3x_af_imp
 import re as _v3x_af_re
 
 _V3X_AF_INVITE_RE = _v3x_af_re.compile(
-    r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|t\.me|telegram\.me)/(?:joinchat/|\+)([A-Za-z0-9_-]{6,})",
+    r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|t\.me|telegram\.me)/(?:joinchat/|\+)([A-Za-z0-9_-]{5,})",
     _v3x_af_re.IGNORECASE,
 )
 _V3X_AF_PUBLIC_RE = _v3x_af_re.compile(
@@ -969,6 +972,9 @@ async def _v3x_af_mute_and_archive(raw_c, inp_peer, fn_acc, fn_fld, tl_typ):
             pass
     return muted_ok, arch_ok
 # === V3X_AUTOFORWARD_ENGINE_END ===
+
+
+
 
 
 
@@ -2382,7 +2388,9 @@ async def main(page: ft.Page):
             _af_quick_btn = _af_btn("📤 فوروارد خودکار لینکدونی", _toggle_autoforward_panel, bg="#1E3A8A", h=38)
             return ft.Column(spacing=6, controls=[ft.Row(wrap=True, spacing=6, controls=[_orig_make_antiflood_btn(), _af_quick_btn]), _af_panel_holder])
 
-        def _af_btn(label: str, handler, bg: str = "#B91C1C", h: int = 40):
+
+
+        def _af_btn(label: str, handler, bg: str = "#B91C1C", h: int = 38):
             try:
                 res_b = make_btn(label, handler, bgcolor=bg, height=h)
                 return res_b[0] if isinstance(res_b, tuple) else res_b
@@ -2390,9 +2398,9 @@ async def main(page: ft.Page):
                 return ft.Container(
                     bgcolor=bg,
                     padding=10,
-                    border_radius=ft.BorderRadius.all(10),
+                    border_radius=10,
                     on_click=handler,
-                    content=ft.Text(label, color="#FFFFFF", size=13, weight=ft.FontWeight.BOLD),
+                    content=ft.Text(label, color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
                 )
 
         def build_autoforward():
@@ -2417,7 +2425,11 @@ async def main(page: ft.Page):
                 except Exception:
                     pass
 
-            af_stat = ft.Text("آماده: چند لینکدونی و پیام مبدا را انتخاب کنید.", size=12, color="#FCA5A5")
+            af_stat = ft.Text(
+                "۱) لینکدونی‌ها را تیک بزنید ۲) پیام مبدا را انتخاب کنید ۳) دکمه شروع را بزنید.",
+                size=12,
+                color="#FCA5A5",
+            )
             af_counters = ft.Text(
                 "لینکدونی: 0 | گپ پیداشده: 0 | عضویت: 0 | میوت و بایگانی: 0 | فوروارد: 0",
                 size=11,
@@ -2465,20 +2477,20 @@ async def main(page: ft.Page):
                 bgcolor="#18181F",
                 border_color="#EF4444",
             )
-            src_msgs_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=115)
+            src_msgs_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=110)
 
             scan_lim_box = ft.TextField(
                 label="تعداد پست هر لینکدونی",
                 value="40",
-                width=145,
+                width=140,
                 keyboard_type=ft.KeyboardType.NUMBER,
                 bgcolor="#18181F",
                 border_color="#EF4444",
             )
             delay_box = ft.TextField(
-                label="تاخیر بین مراحل (ثانیه)",
+                label="تاخیر بین عملیات (ثانیه)",
                 value="1.5",
-                width=145,
+                width=140,
                 keyboard_type=ft.KeyboardType.NUMBER,
                 bgcolor="#18181F",
                 border_color="#EF4444",
@@ -2486,7 +2498,7 @@ async def main(page: ft.Page):
             rounds_box = ft.TextField(
                 label="تعداد دور فوروارد",
                 value="1",
-                width=145,
+                width=140,
                 keyboard_type=ft.KeyboardType.NUMBER,
                 bgcolor="#18181F",
                 border_color="#EF4444",
@@ -2517,11 +2529,16 @@ async def main(page: ft.Page):
                         if raw_id:
                             af_all_dialogs.append((raw_id, title))
                     _render_ld_checkboxes(ld_search_box.value or "")
-                    set_af_stat(f"✅ {len(af_all_dialogs)} چت/کانال بارگذاری شد؛ لینکدونی‌ها را تیک بزنید.", "#10B981")
+                    set_af_stat(f"✅ {len(af_all_dialogs)} چت/کانال بارگذاری شد؛ لینکدونی‌های مورد نظر را تیک بزنید.", "#10B981")
                 except Exception as ex:
                     set_af_stat(f"❌ خطا در بارگذاری لیست: {ex}", "#EF4444")
                 finally:
                     _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+
+            async def _clear_selected_ld(e):
+                af_selected_peers.clear()
+                _render_ld_checkboxes(ld_search_box.value or "")
+                set_af_stat("🧹 انتخاب لینکدونی‌ها پاک شد.", "#FCA5A5")
 
             async def _load_src_messages(e):
                 raw_src = (src_chat_box.value or "me").strip()
@@ -2572,7 +2589,7 @@ async def main(page: ft.Page):
                         targets_ld.append(ln)
 
                 if not targets_ld:
-                    set_af_stat("❌ حداقل یک لینکدونی را تیک بزنید یا لینک آن را وارد کنید.", "#EF4444")
+                    set_af_stat("❌ ابتدا لینکدونی‌های مورد نظر را تیک بزنید یا لینک آن‌ها را وارد کنید.", "#EF4444")
                     return
 
                 try:
@@ -2615,6 +2632,7 @@ async def main(page: ft.Page):
                     if not c.is_connected():
                         await c.connect()
 
+                    # مرحله ۱: استخراج لینک تمام گپ‌های لینکدونی‌های انتخاب‌شده
                     all_texts = []
                     ignore_names = set()
                     for ld_raw in targets_ld:
@@ -2663,13 +2681,13 @@ async def main(page: ft.Page):
                         set_af_stat("⚠️ هیچ لینک گپی در پست‌های اخیر این لینکدونی‌ها پیدا نشد.", "#F59E0B")
                         return
 
-                    # عضویت در کل گپ‌ها + میوت فوری + انتقال به بایگانی
+                    # مرحله ۲: عضویت در کل گپ‌ها + میوت فوری + انداختن در بایگانی
                     joined_peers = []
                     seen_peer_ids = set()
                     for g_kind, g_val in group_targets:
                         if not af_state["running"]:
                             break
-                        set_af_stat(f"➕ عضویت، میوت و بایگانی: {g_val} ({joined_cnt + 1}/{found_cnt})", "#F59E0B")
+                        set_af_stat(f"➕ عضویت در گپ + میوت و بایگانی: {g_val} ({joined_cnt + 1}/{found_cnt})", "#F59E0B")
                         try:
                             if not c.is_connected():
                                 await c.connect()
@@ -2700,7 +2718,7 @@ async def main(page: ft.Page):
                         set_af_stat("❌ امکان عضویت در گپ‌های استخراج‌شده وجود نداشت.", "#EF4444")
                         return
 
-                    # فوروارد پیام انتخاب‌شده به کل گپ‌های عضو‌شده
+                    # مرحله ۳: شروع خودکار به فور زدن به کل گپ‌های عضو‌شده
                     raw_src = (src_chat_box.value or "me").strip()
                     parsed_src, parsed_mid = _v3x_af_parse_msg_link(raw_src)
                     if (parsed_src or "me").lower() == "me":
@@ -2756,29 +2774,29 @@ async def main(page: ft.Page):
                 af_state["running"] = False
                 set_af_stat("⛔ دستور توقف صادر شد...", "#EF4444")
 
-            btn_ld_load = _af_btn("📥 بارگذاری چت‌ها برای انتخاب لینکدونی", _load_linkdonis, bg="#991B1B", h=38)
+            btn_ld_load = _af_btn("📥 بارگذاری لینکدونی‌ها", _load_linkdonis, bg="#1E3A8A", h=38)
+            btn_ld_clear = _af_btn("🧹 پاک کردن انتخاب", _clear_selected_ld, bg="#3F3F46", h=38)
             btn_src_load = _af_btn("📨 بارگذاری پیام‌های مبدا", _load_src_messages, bg="#991B1B", h=38)
-            btn_start_af = _af_btn("🚀 شروع (عضویت + میوت + بایگانی + فوروارد)", _start_autoforward, bg="#065F46", h=44)
+            btn_start_af = _af_btn("🚀 عضویت در کل گپ‌ها + میوت و بایگانی + شروع فوروارد", _start_autoforward, bg="#065F46", h=44)
             btn_stop_af = _af_btn("⛔ توقف", _stop_autoforward, bg="#7F1D1D", h=44)
 
             return ft.Container(
                 bgcolor="#121217",
-                padding=14,
-                border_radius=ft.BorderRadius.all(14),
+                padding=12,
+                border_radius=12,
                 border=ft.Border.all(1.2, "#EF4444"),
                 content=ft.Column(
                     spacing=8,
-                    scroll=ft.ScrollMode.AUTO,
                     controls=[
-                        ft.Text("📤 فوروارد خودکار + عضویت، میوت و بایگانی کل گپ‌ها", size=16, weight=ft.FontWeight.BOLD, color="#EF4444"),
+                        ft.Text("🔗 فوروارد خودکار از لینکدونی‌ها (عضویت + میوت + بایگانی + فوروارد)", size=15, weight=ft.FontWeight.BOLD, color="#EF4444"),
                         af_counters,
                         af_stat,
-                        btn_ld_load,
+                        ft.Row(wrap=True, spacing=6, controls=[btn_ld_load, btn_ld_clear]),
                         ld_search_box,
                         ft.Container(
                             bgcolor="#18181F",
                             padding=8,
-                            border_radius=ft.BorderRadius.all(10),
+                            border_radius=10,
                             border=ft.Border.all(1, "#EF4444"),
                             content=ld_list_col,
                         ),
@@ -2788,15 +2806,29 @@ async def main(page: ft.Page):
                         ft.Container(
                             bgcolor="#18181F",
                             padding=8,
-                            border_radius=ft.BorderRadius.all(10),
+                            border_radius=10,
                             border=ft.Border.all(1, "#EF4444"),
                             content=src_msgs_col,
                         ),
                         ft.Row(wrap=True, spacing=8, controls=[scan_lim_box, delay_box, rounds_box]),
-                        ft.Row(spacing=8, controls=[btn_start_af, btn_stop_af]),
+                        ft.Row(wrap=True, spacing=8, controls=[btn_start_af, btn_stop_af]),
                     ],
                 ),
             )
+
+        def _attach_ld_to_forward_view(orig_view):
+            panel = build_autoforward()
+            try:
+                inner = getattr(orig_view, "content", None)
+                if inner is not None and hasattr(inner, "controls") and isinstance(inner.controls, list):
+                    inner.controls.insert(0, panel)
+                    return orig_view
+                if hasattr(orig_view, "controls") and isinstance(orig_view.controls, list):
+                    orig_view.controls.insert(0, panel)
+                    return orig_view
+            except Exception:
+                pass
+            return ft.Column(spacing=10, scroll=ft.ScrollMode.AUTO, expand=True, controls=[panel, orig_view])
 
         def build_chats():
             tb = ft.TextField(label="آیدی یا شناسه چت", value=st["active_target"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: set_tgt(e.control.value or ""))
@@ -4374,7 +4406,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.4"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.5"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
