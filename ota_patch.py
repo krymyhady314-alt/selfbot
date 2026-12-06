@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.4.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -812,224 +812,293 @@ _V3X_AF_STATE = _V3X_GOD_STATE
 _v3x_install_antiflood_shield = _v3x_install_godmode_shield
 # === V3X_GODMODE_ENGINE_END ===
 
-# === V3X_V840_ENGINE_BEGIN ===
-import importlib as _v3x_840_imp
-import re as _v3x_840_re
+# === V3X_V850_ENGINE_BEGIN ===
+import importlib as _v3x_850_imp
+import re as _v3x_850_re
 
-_V3X_840_INVITE_RE = _v3x_840_re.compile(
-    r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|ble\.ir|eitaa\.com|rubika\.ir|t\.me|telegram\.me)/(?:joinchat/|\+|join/)([A-Za-z0-9_-]{4,})",
-    _v3x_840_re.IGNORECASE,
+_V3X_850_INVITE_RE = _v3x_850_re.compile(
+    r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|ble\.ir|eitaa\.com|rubika\.ir|t\.me|telegram\.me)/(?:joingroup/|joinchat/|\+|join/|g/)([A-Za-z0-9_-]{4,})",
+    _v3x_850_re.IGNORECASE,
 )
-_V3X_840_PUBLIC_RE = _v3x_840_re.compile(
+_V3X_850_PUBLIC_RE = _v3x_850_re.compile(
     r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|t\.me|telegram\.me)/([A-Za-z0-9_]{3,})(?:/(\d+))?",
-    _v3x_840_re.IGNORECASE,
+    _v3x_850_re.IGNORECASE,
 )
-_V3X_840_MENTION_RE = _v3x_840_re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{3,})")
-_V3X_840_RESERVED = frozenset({
-    "joinchat", "join", "s", "c", "iv", "share", "proxy", "addstickers", "bg", "setlanguage", "login", "contact", "bot"
+_V3X_850_MENTION_RE = _v3x_850_re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{3,})")
+_V3X_850_RESERVED = frozenset({
+    "joingroup", "joinchat", "join", "g", "s", "c", "iv", "share", "proxy", "addstickers", "bg", "setlanguage", "login", "contact", "bot"
 })
 
-async def _v3x_840_collect_all_dialogs(cli_obj):
-    """دریافت ۱۰۰٪ کل چنل‌ها و گپ‌ها از صفحه اصلی و پوشه بایگانی"""
+async def _v3x_850_collect_all_dialogs(cli_obj):
+    """دریافت سریع و بدون هنگ کل چت‌ها و ۲۰۰+ گپ از صفحه اصلی و بایگانی"""
     if cli_obj is None:
         return []
-    if not cli_obj.is_connected():
-        await cli_obj.connect()
+    try:
+        if not cli_obj.is_connected():
+            await asyncio.wait_for(cli_obj.connect(), timeout=12.0)
+    except Exception:
+        pass
     raw_c = getattr(cli_obj, "_cli", cli_obj)
     _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
     all_dlgs = []
     seen_ids = set()
-    try:
-        try:
-            res_all = await raw_c.get_dialogs(limit=1000)
-            for d in res_all or []:
-                did = getattr(d, "id", None)
-                key = did if did is not None else id(d)
-                if key not in seen_ids:
-                    seen_ids.add(key)
-                    all_dlgs.append(d)
-        except Exception:
-            pass
 
+    def _add_batch(items):
+        added = 0
+        for d in items or []:
+            did = getattr(d, "id", None)
+            key = did if did is not None else id(d)
+            if key not in seen_ids:
+                seen_ids.add(key)
+                all_dlgs.append(d)
+                added += 1
+        return added
+
+    try:
+        # ۱. دریافت صفحه‌بندی‌شده از لیست اصلی بدون limit=1000 سنگین
+        off_date = None
+        off_id = 0
+        off_peer = None
+        for _pg in range(6):
+            try:
+                kw = {"limit": 120}
+                if off_date is not None:
+                    kw["offset_date"] = off_date
+                    kw["offset_id"] = off_id
+                    if off_peer is not None:
+                        kw["offset_peer"] = off_peer
+                batch = await asyncio.wait_for(raw_c.get_dialogs(**kw), timeout=10.0)
+            except TypeError:
+                batch = await asyncio.wait_for(raw_c.get_dialogs(limit=300), timeout=12.0)
+                _add_batch(batch)
+                break
+            except Exception:
+                break
+            if not batch:
+                break
+            newly = _add_batch(batch)
+            if newly == 0 or len(batch) < 100:
+                break
+            last_d = batch[-1]
+            off_date = getattr(last_d, "date", None)
+            msg_obj = getattr(last_d, "message", None)
+            off_id = getattr(msg_obj, "id", 0) or 0
+            off_peer = getattr(last_d, "input_entity", None) or getattr(last_d, "entity", None)
+            if off_date is None:
+                break
+
+        # ۲. دریافت گپ‌های داخل بایگانی (folder=1) با تایم‌اوت کوتاه تا هرگز قفل نشود
         for fld_id in (0, 1):
             try:
-                res_f = await raw_c.get_dialogs(limit=1000, folder=fld_id)
-                for d in res_f or []:
-                    did = getattr(d, "id", None)
-                    key = did if did is not None else id(d)
-                    if key not in seen_ids:
-                        seen_ids.add(key)
-                        all_dlgs.append(d)
+                batch_f = await asyncio.wait_for(raw_c.get_dialogs(limit=250, folder=fld_id), timeout=7.0)
+                _add_batch(batch_f)
             except Exception:
-                try:
-                    async for d in raw_c.iter_dialogs(limit=1000, folder=fld_id):
-                        did = getattr(d, "id", None)
-                        key = did if did is not None else id(d)
-                        if key not in seen_ids:
-                            seen_ids.add(key)
-                            all_dlgs.append(d)
-                except Exception:
-                    pass
+                pass
     finally:
         _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
     return all_dlgs
 
-def _v3x_840_extract_links(texts: list[str], ignore_set: set[str]) -> list[str]:
+def _v3x_850_extract_links(texts: list[str], ignore_set: set[str]) -> list[str]:
     seen = set()
     out = []
     for t in texts:
         if not t:
             continue
-        for m in _V3X_840_INVITE_RE.finditer(t):
+        for m in _V3X_850_INVITE_RE.finditer(t):
             h = m.group(1).strip()
-            lk = f"https://splus.ir/joinchat/{h}"
-            if h and lk.lower() not in seen:
-                seen.add(lk.lower())
+            full_m = m.group(0)
+            kind = "joingroup" if "joingroup" in full_m.lower() else "joinchat"
+            lk = f"https://splus.ir/{kind}/{h}"
+            key_l = f"inv:{h.lower()}"
+            if h and key_l not in seen:
+                seen.add(key_l)
                 out.append(lk)
-        for m in _V3X_840_PUBLIC_RE.finditer(t):
+        for m in _V3X_850_PUBLIC_RE.finditer(t):
             if m.group(2):
                 continue
             u = m.group(1).strip()
             ul = u.lower()
-            if ul not in _V3X_840_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
-                seen.add(f"@{ul}")
+            if ul not in _V3X_850_RESERVED and ul not in ignore_set and f"pub:{ul}" not in seen:
+                seen.add(f"pub:{ul}")
                 out.append(f"@{u}")
-        for m in _V3X_840_MENTION_RE.finditer(t):
+        for m in _V3X_850_MENTION_RE.finditer(t):
             u = m.group(1).strip()
             ul = u.lower()
-            if ul not in _V3X_840_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
-                seen.add(f"@{ul}")
+            if ul not in _V3X_850_RESERVED and ul not in ignore_set and f"pub:{ul}" not in seen:
+                seen.add(f"pub:{ul}")
                 out.append(f"@{u}")
     return out
 
-async def _v3x_840_mute_and_archive(raw_c, target_chat) -> bool:
+async def _v3x_850_mute_and_archive(raw_c, target_chat) -> bool:
     if raw_c is None or target_chat is None:
         return False
     fn_acc = fn_fld = tl_typ = None
     for pkg in ("splusthon", "telethon"):
         try:
-            fn_acc = _v3x_840_imp.import_module(f"{pkg}.tl.functions.account")
-            fn_fld = _v3x_840_imp.import_module(f"{pkg}.tl.functions.folders")
-            tl_typ = _v3x_840_imp.import_module(f"{pkg}.tl.types")
+            fn_acc = _v3x_850_imp.import_module(f"{pkg}.tl.functions.account")
+            fn_fld = _v3x_850_imp.import_module(f"{pkg}.tl.functions.folders")
+            tl_typ = _v3x_850_imp.import_module(f"{pkg}.tl.types")
             break
         except Exception:
             continue
     if fn_acc is None or tl_typ is None:
         return False
     try:
-        inp_peer = await raw_c.get_input_entity(target_chat)
+        inp_peer = await asyncio.wait_for(raw_c.get_input_entity(target_chat), timeout=6.0)
     except Exception:
         inp_peer = target_chat
     ok = False
     try:
-        await raw_c(
-            fn_acc.UpdateNotifySettingsRequest(
-                peer=tl_typ.InputNotifyPeer(peer=inp_peer),
-                settings=tl_typ.InputPeerNotifySettings(mute_until=2147483647, silent=True),
-            )
+        await asyncio.wait_for(
+            raw_c(
+                fn_acc.UpdateNotifySettingsRequest(
+                    peer=tl_typ.InputNotifyPeer(peer=inp_peer),
+                    settings=tl_typ.InputPeerNotifySettings(mute_until=2147483647, silent=True),
+                )
+            ),
+            timeout=6.0,
         )
         ok = True
     except Exception:
         try:
-            await raw_c(
-                fn_acc.UpdateNotifySettingsRequest(
-                    peer=tl_typ.InputNotifyPeer(peer=inp_peer),
-                    settings=tl_typ.InputPeerNotifySettings(mute_until=2147483647),
-                )
+            await asyncio.wait_for(
+                raw_c(
+                    fn_acc.UpdateNotifySettingsRequest(
+                        peer=tl_typ.InputNotifyPeer(peer=inp_peer),
+                        settings=tl_typ.InputPeerNotifySettings(mute_until=2147483647),
+                    )
+                ),
+                timeout=6.0,
             )
             ok = True
         except Exception:
             pass
     try:
         if hasattr(raw_c, "edit_folder"):
-            await raw_c.edit_folder(inp_peer, 1)
+            await asyncio.wait_for(raw_c.edit_folder(inp_peer, 1), timeout=6.0)
             ok = True
         elif fn_fld is not None:
-            await raw_c(
-                fn_fld.EditPeerFoldersRequest(
-                    folder_peers=[tl_typ.InputFolderPeer(peer=inp_peer, folder_id=1)]
-                )
+            await asyncio.wait_for(
+                raw_c(
+                    fn_fld.EditPeerFoldersRequest(
+                        folder_peers=[tl_typ.InputFolderPeer(peer=inp_peer, folder_id=1)]
+                    )
+                ),
+                timeout=6.0,
             )
             ok = True
     except Exception:
         pass
     return ok
 
-async def _v3x_840_join_like_addmember(cli_wrap, raw_c, link_s: str):
-    """عضویت دقیقاً با همان متد اصلی کلاینت که بخش اد ممبر استفاده می‌کند"""
+async def _v3x_850_resolve_channel(cli_wrap, raw_c, link_s: str):
+    """باز کردن یا عضویت در خود چنل لینکدونی برای خواندن پست‌های آن"""
     clean_link = link_s.strip()
-    inv = _V3X_840_INVITE_RE.search(clean_link)
+    inv = _V3X_850_INVITE_RE.search(clean_link)
+    if inv:
+        ent, _st = await _v3x_850_real_join_group(cli_wrap, raw_c, clean_link)
+        return ent
+    cu = clean_link.split("/")[-1].lstrip("@")
+    try:
+        return await asyncio.wait_for(raw_c.get_entity(cu), timeout=10.0)
+    except Exception:
+        ent, _st = await _v3x_850_real_join_group(cli_wrap, raw_c, clean_link)
+        return ent
+
+async def _v3x_850_real_join_group(cli_wrap, raw_c, link_s: str):
+    """
+    عضویت واقعی و تاییدشده در گپ:
+    خروجی: (entity_or_None, status) که status یکی از 'joined' | 'already' | 'failed' است.
+    """
+    clean_link = link_s.strip()
+    inv = _V3X_850_INVITE_RE.search(clean_link)
     fn_msg = fn_chn = None
     for pkg in ("splusthon", "telethon"):
         try:
-            fn_msg = _v3x_840_imp.import_module(f"{pkg}.tl.functions.messages")
-            fn_chn = _v3x_840_imp.import_module(f"{pkg}.tl.functions.channels")
+            fn_msg = _v3x_850_imp.import_module(f"{pkg}.tl.functions.messages")
+            fn_chn = _v3x_850_imp.import_module(f"{pkg}.tl.functions.channels")
             break
         except Exception:
             continue
 
-    ent = None
-    # اولویت ۱: متد داخلی join_chat کلاینت سروش‌ثون (هم برای لینک دعوت و هم آیدی)
-    for target_arg in ([clean_link, inv.group(1)] if inv else [clean_link, clean_link.split("/")[-1].lstrip("@")]):
-        if hasattr(cli_wrap, "join_chat"):
-            try:
-                ent = await cli_wrap.join_chat(target_arg)
-                if ent is not None:
-                    return ent
-            except Exception as ex_w:
-                es = str(ex_w).lower()
-                if "flood" in es or "wait" in es:
-                    ws = getattr(ex_w, "seconds", 12)
-                    await asyncio.sleep(min(int(ws) + 1, 60))
-
-    # اولویت ۲: درخواست مستقیم TL
-    if inv and fn_msg is not None:
+    # حالت ۱: لینک دعوت خصوصی (splus.ir/joingroup/... یا joinchat/...)
+    if inv:
         h = inv.group(1)
-        for _attempt in range(3):
-            try:
-                r = await raw_c(fn_msg.ImportChatInviteRequest(h))
-                chats = getattr(r, "chats", None) or []
-                ent = chats[0] if chats else None
-                break
-            except Exception as ex:
-                es = str(ex).lower()
-                if "already" in es or "participant" in es:
-                    try:
-                        chk = await raw_c(fn_msg.CheckChatInviteRequest(h))
-                        ent = getattr(chk, "chat", None)
-                    except Exception:
-                        pass
-                    break
-                elif "flood" in es or "wait" in es:
-                    ws = getattr(ex, "seconds", 12)
-                    await asyncio.sleep(min(int(ws) + 1, 60))
-                else:
-                    break
-    else:
-        cu = clean_link.split("/")[-1].lstrip("@")
-        try:
-            ent = await raw_c.get_entity(cu)
-        except Exception:
-            ent = cu
-        if fn_chn is not None:
-            for _attempt in range(3):
+        if fn_msg is not None:
+            for _attempt in range(2):
                 try:
-                    r = await raw_c(fn_chn.JoinChannelRequest(ent))
+                    r = await asyncio.wait_for(raw_c(fn_msg.ImportChatInviteRequest(h)), timeout=12.0)
                     chats = getattr(r, "chats", None) or []
                     if chats:
-                        ent = chats[0]
-                    break
+                        return chats[0], "joined"
+                    return r, "joined"
                 except Exception as ex:
                     es = str(ex).lower()
                     if "already" in es or "participant" in es:
-                        break
+                        ent_a = None
+                        try:
+                            chk = await asyncio.wait_for(raw_c(fn_msg.CheckChatInviteRequest(h)), timeout=8.0)
+                            ent_a = getattr(chk, "chat", None)
+                        except Exception:
+                            pass
+                        return ent_a, "already"
                     elif "flood" in es or "wait" in es:
                         ws = getattr(ex, "seconds", 12)
-                        await asyncio.sleep(min(int(ws) + 1, 60))
+                        await asyncio.sleep(min(int(ws) + 1, 45))
                     else:
                         break
-    return ent
-# === V3X_V840_ENGINE_END ===
+        # پشتیبان با join_chat کلاینت
+        if hasattr(cli_wrap, "join_chat"):
+            for arg_try in (clean_link, h):
+                try:
+                    ent_w = await asyncio.wait_for(cli_wrap.join_chat(arg_try), timeout=12.0)
+                    if ent_w is not None:
+                        return ent_w, "joined"
+                except Exception as ex_w:
+                    es_w = str(ex_w).lower()
+                    if "already" in es_w or "participant" in es_w:
+                        return None, "already"
+        return None, "failed"
+
+    # حالت ۲: یوزرنیم عمومی (@username یا https://splus.ir/username)
+    cu = clean_link.split("/")[-1].lstrip("@")
+    ent = None
+    try:
+        ent = await asyncio.wait_for(raw_c.get_entity(cu), timeout=10.0)
+    except Exception:
+        ent = None
+
+    if ent is not None and fn_chn is not None:
+        for _attempt in range(2):
+            try:
+                r = await asyncio.wait_for(raw_c(fn_chn.JoinChannelRequest(ent)), timeout=12.0)
+                chats = getattr(r, "chats", None) or []
+                return (chats[0] if chats else ent), "joined"
+            except Exception as ex:
+                es = str(ex).lower()
+                if "already" in es or "participant" in es:
+                    return ent, "already"
+                elif "flood" in es or "wait" in es:
+                    ws = getattr(ex, "seconds", 12)
+                    await asyncio.sleep(min(int(ws) + 1, 45))
+                else:
+                    break
+
+    if hasattr(cli_wrap, "join_chat"):
+        try:
+            ent_w = await asyncio.wait_for(cli_wrap.join_chat(cu), timeout=12.0)
+            if ent_w is not None:
+                return ent_w, "joined"
+        except Exception as ex_w:
+            es_w = str(ex_w).lower()
+            if "already" in es_w or "participant" in es_w:
+                return ent, "already"
+
+    return None, "failed"
+# === V3X_V850_ENGINE_END ===
+
+
+
 
 
 
@@ -1546,7 +1615,7 @@ async def main(page: ft.Page):
 
     async def fetch_dialogs(lim=None):
         c = get_client()
-        all_d = await _v3x_840_collect_all_dialogs(c)
+        all_d = await _v3x_850_collect_all_dialogs(c)
         out = []
         for d in all_d:
             ent = getattr(d, 'entity', None)
@@ -2473,6 +2542,7 @@ async def main(page: ft.Page):
 
 
 
+
         def build_af_ld_like_am():
             def _bdr(col_hex: str):
                 try:
@@ -2510,17 +2580,17 @@ async def main(page: ft.Page):
                     return btn_c
 
                 stat_txt = ft.Text(
-                    "روی «دریافت کل چنل‌ها» بزنید تا تمام چنل‌ها و لینکدونی‌ها لیست شوند؛ پس از انتخاب، در کل گپ‌ها عضو و بایگانی می‌شود.",
+                    "لینکدونی‌ها را از لیست انتخاب یا لینک آن‌ها را وارد کنید؛ کل پست‌ها اسکن و در تمام گپ‌ها عضو می‌شود.",
                     size=11,
                     color="#6EE7B7",
                 )
                 cnt_txt = ft.Text(
-                    "چنل انتخابی: 0  |  گپ استخراج‌شده: 0  |  عضویت موفق: 0  |  میوت و بایگانی: 0",
+                    "گپ پیداشده: 0  |  عضویت جدید: 0  |  قبلاً عضو: 0  |  خطا: 0  |  بایگانی: 0",
                     size=11,
                     color="#FBBF24",
                     weight="bold",
                 )
-                list_col = ft.Column(spacing=5, scroll="auto", height=175)
+                list_col = ft.Column(spacing=5, scroll="auto", height=165)
 
                 def _render(q: str = ""):
                     ql = (q or "").strip().lower()
@@ -2542,7 +2612,6 @@ async def main(page: ft.Page):
                                 ld_selected.pop(r_i, None)
                             else:
                                 ld_selected[r_i] = t_l
-                            cnt_txt.value = f"چنل انتخابی: {len(ld_selected)}  |  گپ استخراج‌شده: 0  |  عضویت موفق: 0  |  میوت و بایگانی: 0"
                             _render(srch_box.value or "")
 
                         row_card = ft.Container(
@@ -2584,7 +2653,7 @@ async def main(page: ft.Page):
                 )
                 man_box = ft.TextField(
                     label="لینک یا آیدی لینکدونی‌های دستی (هر خط یکی)",
-                    hint_text="@linkdoni1\nhttps://splus.ir/joinchat/...",
+                    hint_text="https://splus.ir/Linkv29\n@linkdoni1",
                     multiline=True,
                     min_lines=2,
                     max_lines=3,
@@ -2594,7 +2663,7 @@ async def main(page: ft.Page):
                 )
                 lim_box = ft.TextField(
                     label="تعداد پست هر لینکدونی",
-                    value="100",
+                    value="500",
                     width=145,
                     bgcolor="#14141B",
                     border_color="#7F1D1D",
@@ -2602,7 +2671,7 @@ async def main(page: ft.Page):
                 )
                 dly_box = ft.TextField(
                     label="تاخیر عضویت (ثانیه)",
-                    value="1.2",
+                    value="1.0",
                     width=145,
                     bgcolor="#14141B",
                     border_color="#7F1D1D",
@@ -2610,12 +2679,12 @@ async def main(page: ft.Page):
                 )
 
                 async def _load_all_channels(e):
-                    stat_txt.value = "⏳ در حال دریافت کامل کل چنل‌ها و لینکدونی‌ها (صفحه اصلی + بایگانی)..."
+                    stat_txt.value = "⏳ در حال دریافت سریع کل چنل‌ها و لینکدونی‌ها..."
                     stat_txt.color = "#FBBF24"
                     _u()
                     try:
                         c = get_client()
-                        all_d = await _v3x_840_collect_all_dialogs(c)
+                        all_d = await _v3x_850_collect_all_dialogs(c)
                         ld_dialogs.clear()
                         ld_selected.clear()
                         ch_list = []
@@ -2642,7 +2711,7 @@ async def main(page: ft.Page):
                         ld_dialogs.extend(ch_list + gr_list)
                         ld_state["only_ch"] = False
                         _render(srch_box.value or "")
-                        stat_txt.value = f"✅ کل چت‌ها دریافت شد: {len(ch_list)} چنل و {len(gr_list)} گپ (مجموع {len(ld_dialogs)} مورد)."
+                        stat_txt.value = f"✅ {len(ch_list)} چنل و {len(gr_list)} گپ دریافت شد؛ لینکدونی‌ها را انتخاب کنید."
                         stat_txt.color = "#6EE7B7"
                     except Exception as ex:
                         stat_txt.value = f"❌ خطا در دریافت چنل‌ها: {ex}"
@@ -2661,7 +2730,6 @@ async def main(page: ft.Page):
                         if ql and (ql not in ttl.lower()) and (ql not in rid.lower()):
                             continue
                         ld_selected[rid] = ttl
-                    cnt_txt.value = f"چنل انتخابی: {len(ld_selected)}  |  گپ استخراج‌شده: 0  |  عضویت موفق: 0  |  میوت و بایگانی: 0"
                     _render(srch_box.value or "")
 
                 async def _run_join(e):
@@ -2675,57 +2743,77 @@ async def main(page: ft.Page):
                         _u()
                         return
                     try:
-                        p_lim = max(10, min(1000, int(float(lim_box.value or 100))))
+                        p_lim = max(20, min(5000, int(float(lim_box.value or 500))))
                     except Exception:
-                        p_lim = 100
+                        p_lim = 500
                     try:
-                        d_sec = max(0.3, min(30.0, float(dly_box.value or 1.2)))
+                        d_sec = max(0.6, min(30.0, float(dly_box.value or 1.0)))
                     except Exception:
-                        d_sec = 1.2
+                        d_sec = 1.0
 
                     ld_state["running"] = True
                     _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
                     c = get_client()
                     raw_c = getattr(c, "_cli", c)
 
-                    ld_done = found_g = joined_g = arch_g = 0
+                    found_g = joined_g = already_g = fail_g = arch_g = 0
                     def _upd_c():
-                        cnt_txt.value = f"چنل: {ld_done}/{len(targets)}  |  گپ استخراج‌شده: {found_g}  |  عضویت موفق: {joined_g}  |  میوت و بایگانی: {arch_g}"
+                        cnt_txt.value = f"گپ پیداشده: {found_g}  |  عضویت جدید: {joined_g}  |  قبلاً عضو: {already_g}  |  خطا: {fail_g}  |  بایگانی: {arch_g}"
                         _u()
 
                     try:
                         if not c.is_connected():
-                            await c.connect()
+                            await asyncio.wait_for(c.connect(), timeout=12.0)
                         texts = []
                         ign = set()
                         for item in targets:
                             if not ld_state["running"]:
                                 break
-                            stat_txt.value = f"🔍 در حال خواندن کامل پست‌های لینکدونی: {item} ..."
+                            stat_txt.value = f"🔍 در حال باز کردن لینکدونی: {item} ..."
                             stat_txt.color = "#FBBF24"
                             _u()
                             try:
-                                ld_e = await _v3x_840_join_like_addmember(c, raw_c, item)
+                                ld_e = await _v3x_850_resolve_channel(c, raw_c, item)
                                 if ld_e is not None:
-                                    ign.add(item.lstrip("@").lower())
-                                    async for m in raw_c.iter_messages(ld_e, limit=p_lim):
-                                        tb = getattr(m, "message", None) or getattr(m, "raw_text", None) or getattr(m, "text", None) or ""
-                                        if tb:
-                                            texts.append(tb)
-                                        for em in getattr(m, "entities", None) or []:
-                                            if getattr(em, "url", None):
-                                                texts.append(str(em.url))
-                                        rm = getattr(m, "reply_markup", None)
-                                        for rb in getattr(rm, "rows", None) or []:
-                                            for bb in getattr(rb, "buttons", None) or []:
-                                                if getattr(bb, "url", None):
-                                                    texts.append(str(bb.url))
-                            except Exception:
-                                pass
-                            ld_done += 1
-                            _upd_c()
+                                    ign.add(item.split("/")[-1].lstrip("@").lower())
+                                    # صفحه‌بندی عقب‌گرد با max_id برای اسکن واقعی تا p_lim پست
+                                    scanned = 0
+                                    max_msg_id = 0
+                                    while scanned < p_lim and ld_state["running"]:
+                                        step_n = min(100, p_lim - scanned)
+                                        kw_m = {"limit": step_n}
+                                        if max_msg_id > 0:
+                                            kw_m["max_id"] = max_msg_id
+                                        batch_m = await asyncio.wait_for(raw_c.get_messages(ld_e, **kw_m), timeout=12.0)
+                                        if not batch_m:
+                                            break
+                                        for m in batch_m:
+                                            mid = getattr(m, "id", 0) or 0
+                                            if mid > 0 and (max_msg_id == 0 or mid < max_msg_id):
+                                                max_msg_id = mid
+                                            tb = getattr(m, "message", None) or getattr(m, "raw_text", None) or getattr(m, "text", None) or ""
+                                            if tb:
+                                                texts.append(tb)
+                                            for em in getattr(m, "entities", None) or []:
+                                                if getattr(em, "url", None):
+                                                    texts.append(str(em.url))
+                                            rm = getattr(m, "reply_markup", None)
+                                            for rb in getattr(rm, "rows", None) or []:
+                                                for bb in getattr(rb, "buttons", None) or []:
+                                                    if getattr(bb, "url", None):
+                                                        texts.append(str(bb.url))
+                                        scanned += len(batch_m)
+                                        cur_links = _v3x_850_extract_links(texts, ign)
+                                        found_g = len(cur_links)
+                                        stat_txt.value = f"🔍 اسکن {item}: {scanned} پست بررسی شد | {found_g} لینک گپ پیدا شد..."
+                                        _upd_c()
+                                        if len(batch_m) < 10:
+                                            break
+                            except Exception as sc_ex:
+                                stat_txt.value = f"⚠️ خطا در خواندن {item}: {sc_ex}"
+                                _u()
 
-                        links = _v3x_840_extract_links(texts, ign)
+                        links = _v3x_850_extract_links(texts, ign)
                         found_g = len(links)
                         _upd_c()
                         if not links:
@@ -2734,35 +2822,39 @@ async def main(page: ft.Page):
                             _u()
                             return
 
-                        seen_ids = set()
-                        for gl in links:
+                        for idx_l, gl in enumerate(links, 1):
                             if not ld_state["running"]:
                                 break
-                            stat_txt.value = f"➕ عضویت + میوت و بایگانی: {gl} ({joined_g + 1}/{found_g})"
+                            stat_txt.value = f"➕ ({idx_l}/{found_g}) در حال عضویت در: {gl}"
                             stat_txt.color = "#FBBF24"
                             _u()
                             try:
                                 if not c.is_connected():
-                                    await c.connect()
-                                ge = await _v3x_840_join_like_addmember(c, raw_c, gl)
-                                if ge is not None:
-                                    pid = getattr(ge, "id", None) or getattr(ge, "channel_id", None) or str(ge)
-                                    if pid not in seen_ids:
-                                        seen_ids.add(pid)
-                                        joined_g += 1
-                                    if await _v3x_840_mute_and_archive(raw_c, ge):
+                                    await asyncio.wait_for(c.connect(), timeout=12.0)
+                                ge, j_status = await _v3x_850_real_join_group(c, raw_c, gl)
+                                if j_status == "joined":
+                                    joined_g += 1
+                                    if ge is not None and await _v3x_850_mute_and_archive(raw_c, ge):
                                         arch_g += 1
-                                    _upd_c()
+                                elif j_status == "already":
+                                    already_g += 1
+                                    if ge is not None and await _v3x_850_mute_and_archive(raw_c, ge):
+                                        arch_g += 1
+                                else:
+                                    fail_g += 1
+                                _upd_c()
                             except Exception as jx:
+                                fail_g += 1
+                                _upd_c()
                                 if "flood" in str(jx).lower() or "wait" in str(jx).lower():
                                     ws = getattr(jx, "seconds", 12)
                                     stat_txt.value = f"⏳ محدودیت موقت سرور ({ws} ثانیه)؛ ادامه خودکار..."
                                     _u()
-                                    await asyncio.sleep(min(int(ws) + 1, 60))
+                                    await asyncio.sleep(min(int(ws) + 1, 45))
                             await asyncio.sleep(d_sec)
 
                         if ld_state["running"]:
-                            stat_txt.value = f"✅ عضویت در {joined_g} گپ و میوت/بایگانی انجام شد! پایین «دریافت چت‌ها» و «شروع فوروارد خودکار» را بزنید."
+                            stat_txt.value = f"✅ پایان: {joined_g} عضویت جدید و {already_g} قبلاً عضو (جمع {joined_g + already_g} گپ). پایین «دریافت چت‌ها» را بزنید."
                             stat_txt.color = "#6EE7B7"
                     except Exception as fx:
                         stat_txt.value = f"❌ خطا: {fx}"
@@ -4251,7 +4343,7 @@ async def main(page: ft.Page):
                 ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                   build_af_ld_like_am(), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                  build_af_ld_like_am(), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                             ft.Text("👑 فوروارد خودکار با اکانت شما", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                             rel_fwd_b,
                         ]),
@@ -4412,7 +4504,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.4.0"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.5.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
