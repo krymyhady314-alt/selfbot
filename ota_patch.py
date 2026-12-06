@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.1.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.3.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -419,6 +419,7 @@ class _V3XTelegramCompatClient:
 # === V3X_GODMODE_ENGINE_BEGIN ===
 import gc as _v3x_gc
 import gzip as _v3x_gzip
+import importlib as _v3x_imp
 import socket as _v3x_socket
 import types as _v3x_types
 import unicodedata as _v3x_ud
@@ -438,6 +439,8 @@ _V3X_GOD_STATE = {
     "ui_pending": False,
     "last_gc": 0.0,
     "last_yield": 0.0,
+    "_ack_mod": 0,
+    "_wake_ev": None,
 }
 
 _V3X_PEER_CACHE = {}
@@ -457,6 +460,14 @@ _V3X_SYSTEM_CIDS = frozenset({
 })
 _V3X_GZIP_CID = 0x3072cfa1
 
+def _v3x_wake_rx_now():
+    ev = _V3X_GOD_STATE.get("_wake_ev")
+    if ev is not None:
+        try:
+            ev.set()
+        except Exception:
+            pass
+
 def _v3x_clean_preview_text(raw_t: str, max_len: int = 42) -> str:
     if not raw_t:
         return ""
@@ -468,7 +479,7 @@ def _v3x_clean_preview_text(raw_t: str, max_len: int = 42) -> str:
 
 def _v3x_maybe_gc(force: bool = False):
     now = time.monotonic()
-    if force or (now - _V3X_GOD_STATE["last_gc"] >= 6.0):
+    if force or (now - _V3X_GOD_STATE["last_gc"] >= 5.0):
         _V3X_GOD_STATE["last_gc"] = now
         try:
             _v3x_gc.collect(0)
@@ -490,7 +501,7 @@ def _v3x_enable_tcp_keepalive(sender_obj):
         if writer is None:
             return
         sock = writer.get_extra_info("socket")
-        if sock is not None and not getattr(sock, "_v3x_ka_v710", False):
+        if sock is not None and not getattr(sock, "_v3x_ka_v730", False):
             sock.setsockopt(_v3x_socket.SOL_SOCKET, _v3x_socket.SO_KEEPALIVE, 1)
             for opt_name, val in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3), ("TCP_NODELAY", 1)):
                 opt = getattr(_v3x_socket, opt_name, None)
@@ -499,26 +510,26 @@ def _v3x_enable_tcp_keepalive(sender_obj):
                         sock.setsockopt(_v3x_socket.IPPROTO_TCP, opt, val)
                     except Exception:
                         pass
-            sock._v3x_ka_v710 = True
+            sock._v3x_ka_v730 = True
     except Exception:
         pass
 
 def _v3x_patch_wire_exact_skip():
-    """حذف آنی پیام‌های اسپم حریف در لایه بایت (بدون مصرف رم) و عبور ۱۰۰٪ RpcResult و MsgsAck"""
+    """پرش مستقیم روی بایت‌های پیام حریف بدون خواندن در رم (Zero-Copy Cursor Jump)"""
     for base_pkg in ("splusthon", "telethon"):
         try:
-            core_mod = importlib.import_module(f"{base_pkg}.tl.core")
+            core_mod = _v3x_imp.import_module(f"{base_pkg}.tl.core")
             mc_cls = getattr(core_mod, "MsgContainer", None)
-            if mc_cls is not None and not getattr(mc_cls, "_v3x_mc_v710", False):
+            if mc_cls is not None and not getattr(mc_cls, "_v3x_mc_v730", False):
                 orig_mc_reader = mc_cls.from_reader
                 try:
-                    tlm_mod = importlib.import_module(f"{base_pkg}.tl.tlmessage")
+                    tlm_mod = _v3x_imp.import_module(f"{base_pkg}.tl.tlmessage")
                     tl_msg_cls = getattr(tlm_mod, "TLMessage", None)
                 except Exception:
                     tl_msg_cls = None
 
                 @classmethod
-                def _exact_skip_container(cls, reader, _orig=orig_mc_reader, _tlm=tl_msg_cls):
+                def _zero_copy_skip_container(cls, reader, _orig=orig_mc_reader, _tlm=tl_msg_cls):
                     if not (_V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False)):
                         return _orig(reader)
                     start_pos = reader.tell_position()
@@ -526,7 +537,6 @@ def _v3x_patch_wire_exact_skip():
                         count = reader.read_int()
                         kept = []
                         allow_bulk = (_V3X_GOD_STATE.get("allow_bulk", 0) > 0)
-                        reader_cls = type(reader)
                         last_drop_ack = None
                         dropped_here = 0
 
@@ -536,25 +546,30 @@ def _v3x_patch_wire_exact_skip():
                             msg_len = reader.read_int()
                             if msg_len <= 0:
                                 continue
-                            raw_item = reader.read(msg_len)
-                            if len(raw_item) < 4:
+                            item_start = reader.tell_position()
+                            if msg_len < 4:
+                                reader.set_position(item_start + msg_len)
                                 continue
-                            inner_cid = int.from_bytes(raw_item[:4], "little", signed=False)
+                            inner_cid = reader.read_int(signed=False)
                             if (inner_cid in _V3X_SYSTEM_CIDS) or (inner_cid == _V3X_GZIP_CID) or allow_bulk:
-                                sub_r = reader_cls(raw_item)
-                                obj = sub_r.tgread_object()
+                                reader.set_position(item_start)
+                                obj = reader.tgread_object()
+                                reader.set_position(item_start + msg_len)
                                 if obj is not None:
                                     if _tlm is not None:
                                         kept.append(_tlm(msg_id, seq_no, obj))
                                     else:
                                         kept.append(_v3x_types.SimpleNamespace(msg_id=msg_id, seq_no=seq_no, obj=obj))
                             else:
+                                # پرش مستقیم روی کل پیام اسپم حریف بدون کپی حتی ۱ بایت در رم
+                                reader.set_position(item_start + msg_len)
                                 dropped_here += 1
                                 if seq_no % 2 == 1:
                                     last_drop_ack = (msg_id, seq_no)
 
                         if dropped_here > 0:
                             _V3X_GOD_STATE["dropped"] += dropped_here
+                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
                             if last_drop_ack is not None:
                                 m_id, s_no = last_drop_ack
                                 if _tlm is not None:
@@ -567,11 +582,11 @@ def _v3x_patch_wire_exact_skip():
                         reader.set_position(start_pos)
                         return _orig(reader)
 
-                mc_cls.from_reader = _exact_skip_container
-                mc_cls._v3x_mc_v710 = True
+                mc_cls.from_reader = _zero_copy_skip_container
+                mc_cls._v3x_mc_v730 = True
 
             gz_cls = getattr(core_mod, "GzipPacked", None)
-            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_v710", False):
+            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_v730", False):
                 orig_gz_reader = gz_cls.from_reader
 
                 @classmethod
@@ -583,6 +598,13 @@ def _v3x_patch_wire_exact_skip():
                     start_pos = reader.tell_position()
                     try:
                         packed_bytes = reader.tgread_bytes()
+                        plen = len(packed_bytes)
+                        if plen > 2400 or (_V3X_GOD_STATE.get("pending_rpcs", 0) <= 0 and not _V3X_GOD_STATE.get("sending_active", False)):
+                            est = max(12, plen // 45)
+                            del packed_bytes
+                            _V3X_GOD_STATE["dropped"] += est
+                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
+                            return _V3X_NOOP_PACKET
                         unpacked = _v3x_gzip.decompress(packed_bytes)
                         del packed_bytes
                         if len(unpacked) < 4:
@@ -591,43 +613,55 @@ def _v3x_patch_wire_exact_skip():
                         if inner_cid in _V3X_SYSTEM_CIDS:
                             sub_r = type(reader)(unpacked)
                             return sub_r.tgread_object()
-                        # بسته فشرده حاوی آپدیت اسپم حریف است؛ بدون ساخت هیچ آبجکتی در رم دور ریخته می‌شود
                         est = max(10, len(unpacked) // 70)
                         del unpacked
                         _V3X_GOD_STATE["dropped"] += est
+                        _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
                         return _V3X_NOOP_PACKET
                     except Exception:
                         reader.set_position(start_pos)
                         return _orig(reader)
 
                 gz_cls.from_reader = _zero_ram_gz_reader
-                gz_cls._v3x_gz_v710 = True
+                gz_cls._v3x_gz_v730 = True
         except Exception:
             pass
 
 def _v3x_hook_connection_recv(sender_obj):
-    """تخلیه سوکت با سرعت ۱۰۰٪ واقعی (بدون مکث مصنوعی) + واگذاری ۱۰ میلی‌ثانیه‌ای به دکمه‌ها"""
+    """ترمز هوشمند TCP هنگام اسپم + بیداری آنی (۰ میلی‌ثانیه) به محض شروع ارسال"""
     if sender_obj is None:
         return
     _v3x_enable_tcp_keepalive(sender_obj)
     conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
-    if conn is None or getattr(conn, "_v3x_recv_v710", False):
+    if conn is None or getattr(conn, "_v3x_recv_v730", False):
         return
     orig_recv = getattr(conn, "recv", None)
     if not callable(orig_recv):
         return
 
-    async def _fast_drain_recv(*args, **kwargs):
-        data = await orig_recv(*args, **kwargs)
+    async def _smart_backpressure_recv(*args, **kwargs):
         if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
             now = time.monotonic()
-            if now - _V3X_GOD_STATE["last_yield"] >= 0.010:
+            p_cnt = len(getattr(sender_obj, "_pending_state", None) or {})
+            _V3X_GOD_STATE["pending_rpcs"] = p_cnt
+            is_idle = (p_cnt == 0) and (not _V3X_GOD_STATE.get("sending_active", False)) and (_V3X_GOD_STATE.get("allow_bulk", 0) <= 0)
+            if is_idle and now < _V3X_GOD_STATE.get("flood_until", 0.0):
+                ev = _V3X_GOD_STATE.get("_wake_ev")
+                if ev is None:
+                    ev = asyncio.Event()
+                    _V3X_GOD_STATE["_wake_ev"] = ev
+                ev.clear()
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=0.055)
+                except asyncio.TimeoutError:
+                    pass
+            elif now - _V3X_GOD_STATE["last_yield"] >= 0.005:
                 _V3X_GOD_STATE["last_yield"] = now
                 await asyncio.sleep(0)
-        return data
+        return await orig_recv(*args, **kwargs)
 
-    conn.recv = _fast_drain_recv
-    conn._v3x_recv_v710 = True
+    conn.recv = _smart_backpressure_recv
+    conn._v3x_recv_v730 = True
 
 def _v3x_install_godmode_shield(cli):
     if cli is None:
@@ -638,9 +672,87 @@ def _v3x_install_godmode_shield(cli):
         return cli
     raw_cli._v3x_god_hooked = True
 
+    _aes_mod = None
+    _tl_msg_cls = None
+    for base_pkg in ("splusthon", "telethon"):
+        if _aes_mod is None:
+            try:
+                c_mod = _v3x_imp.import_module(f"{base_pkg}.crypto")
+                _aes_mod = getattr(c_mod, "AES", None)
+            except Exception:
+                pass
+        if _tl_msg_cls is None:
+            try:
+                t_mod = _v3x_imp.import_module(f"{base_pkg}.tl.tlmessage")
+                _tl_msg_cls = getattr(t_mod, "TLMessage", None)
+            except Exception:
+                pass
+
     sender = getattr(raw_cli, "_sender", None)
     if sender is not None:
         _v3x_hook_connection_recv(sender)
+
+        # مسدودسازی ۱۰۰٪ تمام پیام‌های ورودی حریف (بدون حداقل حجم) با رمزگشایی فقط ۴۸ بایت هدر
+        state_obj = getattr(sender, "_state", None)
+        if state_obj is not None and not getattr(state_obj, "_v3x_dec_v730", False):
+            orig_dec = getattr(state_obj, "decrypt_message_data", None)
+            if callable(orig_dec):
+                def _zero_ram_header_decrypt(body, *args, **kwargs):
+                    if (
+                        _V3X_GOD_STATE.get("enabled", True)
+                        and _V3X_GOD_STATE.get("logged_in", False)
+                        and _V3X_GOD_STATE.get("allow_bulk", 0) <= 0
+                        and isinstance(body, (bytes, bytearray, memoryview))
+                        and len(body) >= 72
+                        and _aes_mod is not None
+                        and getattr(state_obj, "auth_key", None) is not None
+                        and hasattr(state_obj, "_calc_key")
+                    ):
+                        try:
+                            mv = memoryview(body)
+                            msg_key = bytes(mv[8:24])
+                            head_len = 80 if len(body) >= 104 else 48
+                            head_cipher = bytes(mv[24 : 24 + head_len])
+                            aes_key, aes_iv = state_obj._calc_key(state_obj.auth_key.key, msg_key, False)
+                            head_plain = _aes_mod.decrypt_ige(head_cipher, aes_key, aes_iv)
+                            if len(head_plain) >= 36:
+                                msg_id = int.from_bytes(head_plain[16:24], "little", signed=True)
+                                seq_no = int.from_bytes(head_plain[24:28], "little", signed=True)
+                                outer_cid = int.from_bytes(head_plain[32:36], "little", signed=False)
+                                drop_now = False
+                                if outer_cid not in _V3X_SYSTEM_CIDS and outer_cid != _V3X_GZIP_CID:
+                                    drop_now = True
+                                elif outer_cid == 0x73f1f8dc and len(head_plain) >= 60:
+                                    first_cid = int.from_bytes(head_plain[56:60], "little", signed=False)
+                                    if (
+                                        first_cid not in _V3X_SYSTEM_CIDS
+                                        and first_cid != _V3X_GZIP_CID
+                                        and _V3X_GOD_STATE.get("pending_rpcs", 0) <= 0
+                                        and not _V3X_GOD_STATE.get("sending_active", False)
+                                    ):
+                                        drop_now = True
+                                elif outer_cid == _V3X_GZIP_CID and (
+                                    len(body) > 2400
+                                    or (_V3X_GOD_STATE.get("pending_rpcs", 0) <= 0 and not _V3X_GOD_STATE.get("sending_active", False))
+                                ):
+                                    drop_now = True
+
+                                if drop_now:
+                                    est = max(1, len(body) // 75)
+                                    _V3X_GOD_STATE["dropped"] += est
+                                    _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
+                                    ack_n = _V3X_GOD_STATE.get("_ack_mod", 0) + 1
+                                    _V3X_GOD_STATE["_ack_mod"] = ack_n
+                                    if (seq_no % 2 == 1) and (ack_n % 12 == 0) and _tl_msg_cls is not None:
+                                        return _tl_msg_cls(msg_id, seq_no, _V3X_NOOP_PACKET)
+                                    return None
+                        except Exception:
+                            pass
+                    return orig_dec(body, *args, **kwargs)
+
+                state_obj.decrypt_message_data = _zero_ram_header_decrypt
+                state_obj._v3x_dec_v730 = True
+
         orig_proc = getattr(sender, "_process_message", None)
         if callable(orig_proc):
             def _guarded_process_message(message, *args, **kwargs):
@@ -651,6 +763,7 @@ def _v3x_install_godmode_shield(cli):
                     uname = type(message.obj).__name__
                     if uname.startswith("Update") and ("Sent" not in uname):
                         _V3X_GOD_STATE["dropped"] += 1
+                        _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
                         message.obj = _V3X_NOOP_PACKET
                     elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus")):
                         _V3X_GOD_STATE["dropped"] += 1
@@ -1446,24 +1559,25 @@ async def main(page: ft.Page):
         async with _v3x_reconn_lock:
             if not _is_truly_connected(cli_obj):
                 try:
-                    await asyncio.wait_for(cli_obj.connect(), timeout=8.0)
+                    await asyncio.wait_for(cli_obj.connect(), timeout=7.0)
                     _v3x_hook_connection_recv(getattr(getattr(cli_obj, "_cli", cli_obj), "_sender", None))
                 except Exception:
                     try:
                         await asyncio.wait_for(cli_obj.disconnect(), timeout=1.0)
                     except Exception:
                         pass
-                    await asyncio.wait_for(cli_obj.connect(), timeout=8.0)
+                    await asyncio.wait_for(cli_obj.connect(), timeout=7.0)
                     _v3x_hook_connection_recv(getattr(getattr(cli_obj, "_cli", cli_obj), "_sender", None))
 
     async def _call_send(fn, peer, txt: str, rep=None):
         _V3X_GOD_STATE["pending_rpcs"] = _V3X_GOD_STATE.get("pending_rpcs", 0) + 1
         _V3X_GOD_STATE["sending_active"] = True
+        _v3x_wake_rx_now()
         try:
             for _try_i in range(5):
                 try:
                     await _ensure_fast_conn(get_client())
-                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=12.0)
+                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=5.0)
                 except Exception as _send_ex:
                     err_s = str(_send_ex).lower()
                     if "flood" in err_s or "wait" in err_s or _try_i == 4:
@@ -3678,7 +3792,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.1"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.3"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
