@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -323,7 +323,7 @@ class _V3XTelegramCompatClient:
             return await self._cli.send_file(entity, file, caption=cap)
         return await self._cli.send_file(entity, file)
 
-    async def _orig_forward_messages(self, entity, messages, from_peer=None):
+    async def forward_messages(self, entity, messages, from_peer=None):
         if isinstance(entity, str) and entity.lstrip("-").isdigit():
             entity = int(entity)
         if isinstance(from_peer, str) and from_peer.lstrip("-").isdigit():
@@ -331,9 +331,6 @@ class _V3XTelegramCompatClient:
         if from_peer is not None:
             return await self._cli.forward_messages(entity, messages, from_peer)
         return await self._cli.forward_messages(entity, messages)
-    async def forward_messages(*args, **kwargs):
-        _v = await _orig_forward_messages(*args, **kwargs)
-        return _attach_ld_to_forward_view(_v)
 
     async def get_permissions(self, entity, user):
         if isinstance(entity, str) and entity.lstrip("-").isdigit():
@@ -973,6 +970,9 @@ async def _v3x_af_mute_and_archive(raw_c, inp_peer, fn_acc, fn_fld, tl_typ):
             pass
     return muted_ok, arch_ok
 # === V3X_AUTOFORWARD_ENGINE_END ===
+
+
+
 
 
 
@@ -2391,6 +2391,9 @@ async def main(page: ft.Page):
 
 
 
+
+
+
         def _af_btn(label: str, handler, bg: str = "#B91C1C", h: int = 38):
             try:
                 res_b = make_btn(label, handler, bgcolor=bg, height=h)
@@ -2437,7 +2440,7 @@ async def main(page: ft.Page):
                 color="#10B981",
             )
 
-            ld_list_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=160)
+            ld_list_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=155)
 
             def _render_ld_checkboxes(filter_q: str = ""):
                 q = (filter_q or "").strip().lower()
@@ -2478,7 +2481,7 @@ async def main(page: ft.Page):
                 bgcolor="#18181F",
                 border_color="#EF4444",
             )
-            src_msgs_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=110)
+            src_msgs_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=105)
 
             scan_lim_box = ft.TextField(
                 label="تعداد پست هر لینکدونی",
@@ -2489,7 +2492,7 @@ async def main(page: ft.Page):
                 border_color="#EF4444",
             )
             delay_box = ft.TextField(
-                label="تاخیر بین عملیات (ثانیه)",
+                label="تاخیر بین مراحل (ثانیه)",
                 value="1.5",
                 width=140,
                 keyboard_type=ft.KeyboardType.NUMBER,
@@ -2633,7 +2636,6 @@ async def main(page: ft.Page):
                     if not c.is_connected():
                         await c.connect()
 
-                    # مرحله ۱: استخراج لینک تمام گپ‌های لینکدونی‌های انتخاب‌شده
                     all_texts = []
                     ignore_names = set()
                     for ld_raw in targets_ld:
@@ -2682,7 +2684,7 @@ async def main(page: ft.Page):
                         set_af_stat("⚠️ هیچ لینک گپی در پست‌های اخیر این لینکدونی‌ها پیدا نشد.", "#F59E0B")
                         return
 
-                    # مرحله ۲: عضویت در کل گپ‌ها + میوت فوری + انداختن در بایگانی
+                    # عضویت در کل گپ‌ها + میوت فوری + انداختن در بایگانی
                     joined_peers = []
                     seen_peer_ids = set()
                     for g_kind, g_val in group_targets:
@@ -2719,7 +2721,7 @@ async def main(page: ft.Page):
                         set_af_stat("❌ امکان عضویت در گپ‌های استخراج‌شده وجود نداشت.", "#EF4444")
                         return
 
-                    # مرحله ۳: شروع خودکار به فور زدن به کل گپ‌های عضو‌شده
+                    # شروع خودکار به فور زدن به کل گپ‌های عضو‌شده
                     raw_src = (src_chat_box.value or "me").strip()
                     parsed_src, parsed_mid = _v3x_af_parse_msg_link(raw_src)
                     if (parsed_src or "me").lower() == "me":
@@ -3951,7 +3953,7 @@ async def main(page: ft.Page):
         # ==========================================
         # تب اختصاصی آلترا ۲: فوروارد خودکار با همین اکانت اصلی شما
         # ==========================================
-        def build_auto_forward():
+        def _orig_build_auto_forward():
             FWD_MAIN_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_main_acc_autofwd_cfg.json")
             user_fwd_cfg = load_json(FWD_MAIN_CFG_FILE, {
                 "src_chat_id": "",
@@ -4268,6 +4270,9 @@ async def main(page: ft.Page):
                     ]),
                 ),
             ])
+        def build_auto_forward(*args, **kwargs):
+            _v = _orig_build_auto_forward(*args, **kwargs)
+            return _attach_ld_to_forward_view(_v)
 
         # ==========================================
         def build_clock():
@@ -4407,7 +4412,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.5"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.6"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
