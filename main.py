@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.0.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -1403,6 +1403,47 @@ async def main(page: ft.Page):
         r = fn(peer, txt)
         return await asyncio.wait_for(r, timeout=6.0) if inspect.isawaitable(r) else r
 
+    async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None) -> bool:
+        cli = get_client()
+        sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+        if not callable(sfn): return False
+        exact_text = (text or "").strip()
+        if not exact_text: return False
+
+        burst_n = st.get("_burst_counter", 0) + 1
+        st["_burst_counter"] = burst_n
+        if burst_n % 35 == 0:
+            await asyncio.sleep(0.04)
+
+        eff_rep = random.choice(rpool) if (rep is None and rpool and random.random() < 0.5) else rep
+        for att in range(1, 4):
+            try:
+                if not cli.is_connected():
+                    await ensure_online(cli, True)
+                    cli = get_client()
+                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+                    peer = await resolve_peer(cli, raw_t)
+                await _call_send(sfn, peer, exact_text, eff_rep)
+                st["last_net_ok"] = time.monotonic()
+                return True
+            except Exception as ex:
+                err_low = str(ex).lower()
+                w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_low)) else None)
+                if w:
+                    slp = min(int(w) + 1, 20)
+                    if flood_box is not None: flood_box[0] = slp
+                    await asyncio.sleep(slp)
+                    if flood_box is not None: flood_box[0] = 0
+                    continue
+                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "timeout", "socket", "eof")):
+                    await ensure_online(cli, True)
+                    cli = get_client()
+                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+                st["entity_cache"].pop((raw_t or "").strip(), None)
+                peer = await resolve_peer(cli, raw_t)
+                await asyncio.sleep(0.15 * att)
+        return False
+
     _v3x_reconn_lock = asyncio.Lock()
     _orig_call_send_v640 = _call_send
 
@@ -1466,7 +1507,7 @@ async def main(page: ft.Page):
         finally:
             _V3X_GOD_STATE["pending_rpcs"] = max(0, _V3X_GOD_STATE.get("pending_rpcs", 1) - 1)
 
-    _orig_send_pipeline_v670 = send_pipeline_msg
+    _orig_send_pipeline_v701 = send_pipeline_msg
 
     async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None):
         _V3X_GOD_STATE["sending_active"] = True
@@ -1475,7 +1516,7 @@ async def main(page: ft.Page):
         for _att_p in (1, 2, 3, 4):
             try:
                 await _ensure_fast_conn(c)
-                return await _orig_send_pipeline_v670(c, peer, raw_t, text, rep=rep, rpool=rpool, flood_box=flood_box)
+                return await _orig_send_pipeline_v701(c, peer, raw_t, text, rep=rep, rpool=rpool, flood_box=flood_box)
             except Exception as _pipe_ex:
                 err_s = str(_pipe_ex).lower()
                 if "flood" in err_s or "wait" in err_s or _att_p == 4:
