@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.3.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.4.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -893,6 +893,7 @@ async def _v3x_930_bg_all_for_send(orig_fn, cli_obj):
                     key = str(did) if did is not None else str(d.get("title") or id(d))
                     if key not in seen:
                         seen.add(key)
+                        _v3x_940_register_entity(did, d.get("entity"), d.get("input_entity"), d.get("raw"))
                         out.append(d)
         except Exception:
             pass
@@ -907,13 +908,16 @@ async def _v3x_930_bg_all_for_send(orig_fn, cli_obj):
                     if key not in seen:
                         seen.add(key)
                         ent = getattr(d, "entity", None)
+                        inp_e = getattr(d, "input_entity", None)
                         uname = getattr(ent, "username", None)
+                        raw_u = f"@{uname}" if uname else str(did)
                         ttl = str(getattr(d, "name", None) or getattr(d, "title", None) or key).strip()
+                        _v3x_940_register_entity(did, ent, inp_e, raw_u)
                         out.append({
                             "id": did,
                             "chat_id": did,
                             "peer_id": did,
-                            "raw": f"@{uname}" if uname else str(did),
+                            "raw": raw_u,
                             "title": ttl,
                             "name": ttl,
                             "type": "group",
@@ -921,6 +925,7 @@ async def _v3x_930_bg_all_for_send(orig_fn, cli_obj):
                             "is_channel": False,
                             "is_user": False,
                             "entity": ent,
+                            "input_entity": inp_e,
                         })
             except Exception:
                 pass
@@ -1136,6 +1141,134 @@ async def _v3x_930_real_join_group(cli_wrap, raw_c, link_s: str):
                 return ent, "already", ""
     return None, "failed", last_err
 # === V3X_V930_ENGINE_END ===
+
+# === V3X_V940_ENGINE_BEGIN ===
+import asyncio as _v3x_940_aio
+import re as _v3x_940_re
+
+_V3X_940_ENTITY_MAP = {}
+_V3X_940_BURST_CNT = 0
+
+def _v3x_940_register_entity(did, ent=None, inp_ent=None, raw_u=None):
+    if did is None and ent is None:
+        return
+    rec = {"entity": ent, "input_entity": inp_ent, "raw": raw_u}
+    keys = set()
+    if did is not None:
+        keys.add(str(did))
+        try:
+            iv = int(did)
+            keys.add(str(iv))
+            keys.add(str(abs(iv)))
+            keys.add(str(-abs(iv)))
+            keys.add(f"-100{abs(iv)}")
+        except Exception:
+            pass
+    if raw_u:
+        keys.add(str(raw_u).strip().lower())
+    for k in keys:
+        if k:
+            _V3X_940_ENTITY_MAP[k] = rec
+
+def _v3x_940_extract_wait_seconds(err_obj) -> int:
+    sec = getattr(err_obj, "seconds", None)
+    if isinstance(sec, (int, float)) and sec > 0:
+        return min(int(sec) + 1, 90)
+    msg = str(err_obj)
+    m = _v3x_940_re.search(r"(?:wait|flood|retry|after|seconds?)[^0-9]{0,12}(\d{1,3})", msg, _v3x_940_re.IGNORECASE)
+    if m:
+        return min(int(m.group(1)) + 1, 90)
+    return 18
+
+class _V3X_940_SmartForwardProxy:
+    """مدیریت هوشمند ارسال در کل ۲۰۹+ گپ: رفع خطای آیدی گپ‌های بایگانی + صبر و تلاش مجدد خودکار هنگام FloodWait"""
+    def __init__(self, real_cli):
+        object.__setattr__(self, "_real", real_cli)
+
+    def __getattr__(self, item):
+        real = object.__getattribute__(self, "_real")
+        if item == "_cli":
+            inner = getattr(real, "_cli", None)
+            return _V3X_940_SmartForwardProxy(inner) if inner is not None else self
+
+        if item in ("forward_messages", "send_message"):
+            orig_method = getattr(real, item)
+
+            async def _smart_send(entity, *args, **kwargs):
+                global _V3X_940_BURST_CNT
+                _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
+                _V3X_GOD_STATE["sending_active"] = True
+                try:
+                    # ساخت فهرست کاندیداهای هدف (موجودیت کش‌شده بایگانی + آیدی اصلی)
+                    targets_to_try = []
+                    rec = None
+                    if isinstance(entity, dict):
+                        for cand_k in ("input_entity", "entity", "id", "chat_id", "raw"):
+                            if entity.get(cand_k) is not None:
+                                targets_to_try.append(entity[cand_k])
+                    else:
+                        rec = _V3X_940_ENTITY_MAP.get(str(entity).strip().lower()) or _V3X_940_ENTITY_MAP.get(str(entity))
+                        if rec:
+                            for k_r in ("input_entity", "entity", "raw"):
+                                if rec.get(k_r) is not None:
+                                    targets_to_try.append(rec[k_r])
+                        targets_to_try.append(entity)
+
+                    # حذف موارد تکراری با حفظ ترتیب
+                    uniq_targets = []
+                    for t_item in targets_to_try:
+                        if not any(t_item is u for u in uniq_targets):
+                            uniq_targets.append(t_item)
+
+                    # مکث ضدبلاک بین ارسال‌ها و استراحت کوتاه هر ۲۰ پیام
+                    _V3X_940_BURST_CNT += 1
+                    if _V3X_940_BURST_CNT % 20 == 0:
+                        await _v3x_940_aio.sleep(6.5)
+                    else:
+                        await _v3x_940_aio.sleep(0.95)
+
+                    last_exc = None
+                    for t_cand in uniq_targets:
+                        for _attempt in range(3):
+                            try:
+                                return await _v3x_940_aio.wait_for(
+                                    orig_method(t_cand, *args, **kwargs),
+                                    timeout=15.0,
+                                )
+                            except Exception as ex:
+                                last_exc = ex
+                                es = str(ex).lower()
+                                # خطاهای قطعی گپ بسته یا اخراج‌شده (نیازی به تکرار ندارد)
+                                if any(w in es for w in ("forbidden", "write", "banned", "kicked", "left", "deactivated", "deleted", "admin")):
+                                    raise
+                                # خطای محدودیت سرعت سروش‌پلاس -> صبر دقیق و تکرار
+                                if any(w in es for w in ("flood", "wait", "too many", "429", "slowmode", "rate")):
+                                    wait_s = _v3x_940_extract_wait_seconds(ex)
+                                    await _v3x_940_aio.sleep(wait_s)
+                                    continue
+                                # اگر خطای آیدی/موجودیت بود، کاندیدای بعدی (entity/input_entity) امتحان شود
+                                break
+                    if last_exc is not None:
+                        raise last_exc
+                finally:
+                    _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+
+            return _smart_send
+
+        return getattr(real, item)
+
+    def __setattr__(self, key, value):
+        setattr(object.__getattribute__(self, "_real"), key, value)
+
+    async def __call__(self, request, *args, **kwargs):
+        real = object.__getattribute__(self, "_real")
+        _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
+        try:
+            return await real(request, *args, **kwargs)
+        finally:
+            _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+# === V3X_V940_ENGINE_END ===
+
 
 
 
@@ -4278,7 +4411,7 @@ async def main(page: ft.Page):
 
                 parsed_msgs = []
                 try:
-                    main_cli = get_client()
+                    main_cli = _V3X_940_SmartForwardProxy(get_client())
                     await ensure_online(main_cli, False)
                     info = st["dialog_entities"].get(cid_str, {})
                     p_main = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
@@ -4324,7 +4457,7 @@ async def main(page: ft.Page):
                 cycle = 0
                 while st.get("fwd_running"):
                     try:
-                        cli = get_client()
+                        cli = _V3X_940_SmartForwardProxy(get_client())
                         await ensure_online(cli, False)
                         src_cid = str(user_fwd_cfg.get("src_chat_id") or "").strip()
                         src_mid = int(user_fwd_cfg.get("src_msg_id"))
@@ -4363,7 +4496,7 @@ async def main(page: ft.Page):
                                     await asyncio.sleep(min(int(w_m.group(1)) + 1, 20))
                                 elif any(k in err_l for k in ("disconnect", "broken", "reset", "closed", "socket")):
                                     await ensure_online(cli, True)
-                                    cli = get_client()
+                                    cli = _V3X_940_SmartForwardProxy(get_client())
                             await asyncio.sleep(0.5)
 
                         cycle += 1
@@ -4593,7 +4726,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.3.1"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.4.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
