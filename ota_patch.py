@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -855,6 +855,12 @@ async def _v3x_850_collect_all_dialogs(cli_obj):
         return added
 
     try:
+        # ۰. فراخوانی مستقیم متد کلاینت اصلی سروش (سازگارترین روش)
+        try:
+            direct_res = await asyncio.wait_for(cli_obj.get_dialogs(limit=500), timeout=10.0)
+            _add_batch(direct_res)
+        except Exception:
+            pass
         # ۱. دریافت صفحه‌بندی‌شده از لیست اصلی بدون limit=1000 سنگین
         off_date = None
         off_id = 0
@@ -1613,21 +1619,30 @@ async def main(page: ft.Page):
                 except Exception: pass
         return []
 
-    async def fetch_dialogs(lim=None):
+    async def fetch_dialogs(lim: int = 120) -> list[dict]:
+        _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
+        _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
         c = get_client()
-        all_d = await _v3x_850_collect_all_dialogs(c)
-        out = []
-        for d in all_d:
-            ent = getattr(d, 'entity', None)
-            uname = getattr(ent, 'username', None)
-            did = getattr(d, 'id', None)
-            raw_id = f'@{uname}' if uname else (str(did) if did is not None else '')
-            ttl = str(getattr(d, 'name', None) or getattr(d, 'title', None) or raw_id).strip()
-            is_u = bool(getattr(d, 'is_user', False))
-            is_gr = bool(getattr(d, 'is_group', False) or getattr(ent, 'megagroup', False))
-            is_ch = bool(getattr(d, 'is_channel', False) or getattr(ent, 'broadcast', False) or (not is_u and not is_gr and isinstance(did, int) and did < 0))
-            out.append({'id': did, 'raw': raw_id, 'title': ttl, 'name': ttl, 'is_channel': is_ch, 'is_group': is_gr, 'entity': ent})
-        return out
+        st["dialogs_loading"] = True; items = []
+        try:
+            await ensure_online(c)
+            for d in await get_dialogs_list(c, lim):
+                ent = getattr(d, "entity", None)
+                inp = getattr(d, "input_entity", None)
+                cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None) or getattr(d, "chat_id", None)
+                if cid is None: continue
+                title = getattr(d, "name", None) or getattr(d, "title", None) or (getattr(ent, "title", None) or getattr(ent, "first_name", None) if ent else None) or str(cid)
+                cs, iu, ig, ic = str(cid), getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
+                if inp is not None: st["entity_cache"][cs] = inp
+                elif ent is not None: st["entity_cache"][cs] = ent
+                st["dialog_entities"][cs] = {"entity": ent, "input": inp, "raw_id": getattr(ent, "id", None) if ent else None}
+                kind = "pv" if (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) else ("channel" if (cs.startswith("c0") or (ic and (getattr(ent, "broadcast", False) or not getattr(ent, "megagroup", False)) and not ig)) else "group")
+                items.append({"id": cs, "title": str(title), "kind": kind})
+        except Exception as ex: log(f"خطا در دریافت چت‌ها: {ex}", RED_NEON)
+        st["dialogs_loading"], st["dialogs"] = False, items
+        cb = st.get("on_dlg_cb")
+        if callable(cb): cb()
+        return items
 
     _orig_fetch_dialogs = fetch_dialogs
     async def fetch_dialogs(lim: int = 120) -> list[dict]:
@@ -2965,7 +2980,7 @@ async def main(page: ft.Page):
                 st["chat_filter"] = m
                 fa.bgcolor, fp.bgcolor, fg.bgcolor = (RED_PRIMARY if m == "all" else BG_INPUT), (RED_PRIMARY if m == "pv" else BG_INPUT), (RED_PRIMARY if m == "group" else BG_INPUT)
                 draw_c(); safe_up()
-            async def _rel(e): log("در حال دریافت چت‌ها...", RED_LIGHT); r = await fetch_dialogs(120); draw_c(); log(f"{len(r)} چت بارگذاری شد ✅", "#10B981")
+            async def _rel(e): log("در حال دریافت چت‌ها...", RED_LIGHT); r = await fetch_dialogs(500); draw_c(); log(f"{len(r)} چت بارگذاری شد ✅", "#10B981")
             async def _lm(e):
                 t = (tb.value or st["active_target"] or "").strip()
                 if not t: log("ابتدا چت را انتخاب کنید.", RED_NEON); return
@@ -3457,7 +3472,7 @@ async def main(page: ft.Page):
                 rch_b.disabled = True
                 c_stat.value, c_stat.color = "⏳ در حال بروزرسانی کانال‌ها...", "#F59E0B"; safe_up()
                 try:
-                    await asyncio.wait_for(fetch_dialogs(120), timeout=15.0)
+                    await asyncio.wait_for(fetch_dialogs(500), timeout=15.0)
                     draw_channels()
                     c_stat.value, c_stat.color = "✅ لیست کانال‌ها بروزرسانی شد.", "#10B981"
                 except Exception:
@@ -3765,7 +3780,7 @@ async def main(page: ft.Page):
                 gb_stat.value, gb_stat.color = "⏳ در حال دریافت گپ‌ها...", "#F59E0B"
                 safe_up()
                 try:
-                    await asyncio.wait_for(fetch_dialogs(120), timeout=15.0)
+                    await asyncio.wait_for(fetch_dialogs(500), timeout=15.0)
                     draw_gb_groups()
                     gb_stat.value, gb_stat.color = "✅ لیست گپ‌ها به‌روز شد.", "#10B981"
                 except Exception:
@@ -3878,7 +3893,7 @@ async def main(page: ft.Page):
 
             async def _rel_groups(e):
                 set_ks("⏳ در حال دریافت لیست گپ‌ها...", "#F59E0B")
-                await fetch_dialogs(120)
+                await fetch_dialogs(500)
                 draw_groups()
                 g_cnt = sum(1 for x in st["dialogs"] if x["kind"] == "group")
                 set_ks(f"✅ {g_cnt} گپ بارگذاری شد. روی گپ مورد نظر بزنید.", "#10B981")
@@ -4169,7 +4184,7 @@ async def main(page: ft.Page):
                 set_fs("⏳ در حال دریافت لیست چت‌های اکانت...", "#F59E0B")
                 safe_up()
                 try:
-                    await asyncio.wait_for(fetch_dialogs(150), timeout=15.0)
+                    await asyncio.wait_for(fetch_dialogs(500), timeout=15.0)
                     draw_fwd_chats()
                     set_fs(f"✅ {len(st.get('dialogs', []))} چنل، گپ و پی‌وی دریافت شد.", "#10B981")
                 except Exception:
@@ -4241,7 +4256,7 @@ async def main(page: ft.Page):
                         src_mid = int(user_fwd_cfg.get("src_msg_id"))
 
                         if not st.get("dialogs"):
-                            await fetch_dialogs(150)
+                            await fetch_dialogs(500)
 
                         info = st["dialog_entities"].get(src_cid, {})
                         src_peer = info.get("input") or info.get("entity") or await resolve_peer(cli, src_cid)
@@ -4504,7 +4519,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.5.0"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.6.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
