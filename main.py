@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.0.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.0.2", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -1494,6 +1494,7 @@ async def main(page: ft.Page):
         try:
             for _try_i in (1, 2, 3, 4):
                 try:
+                    await _ensure_fast_conn(get_client())
                     return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=3.8)
                 except Exception as _send_ex:
                     err_s = str(_send_ex).lower()
@@ -1506,26 +1507,6 @@ async def main(page: ft.Page):
                     await asyncio.sleep(0.015)
         finally:
             _V3X_GOD_STATE["pending_rpcs"] = max(0, _V3X_GOD_STATE.get("pending_rpcs", 1) - 1)
-
-    _orig_send_pipeline_v701 = send_pipeline_msg
-
-    async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None):
-        _V3X_GOD_STATE["sending_active"] = True
-        if peer is None and raw_t:
-            peer = await resolve_peer(c, raw_t)
-        for _att_p in (1, 2, 3, 4):
-            try:
-                await _ensure_fast_conn(c)
-                return await _orig_send_pipeline_v701(c, peer, raw_t, text, rep=rep, rpool=rpool, flood_box=flood_box)
-            except Exception as _pipe_ex:
-                err_s = str(_pipe_ex).lower()
-                if "flood" in err_s or "wait" in err_s or _att_p == 4:
-                    raise
-                try:
-                    await _ensure_fast_conn(c)
-                except Exception:
-                    pass
-                await asyncio.sleep(0.015)
     async def _resolve_bg_helper_peer(cli, force_refresh: bool = False):
         from splusthon.tl.functions.contacts import ImportContactsRequest
         from splusthon.tl.types import InputPhoneContact
