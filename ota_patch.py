@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.2.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "8.3.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -812,25 +812,25 @@ _V3X_AF_STATE = _V3X_GOD_STATE
 _v3x_install_antiflood_shield = _v3x_install_godmode_shield
 # === V3X_GODMODE_ENGINE_END ===
 
-# === V3X_V820_ENGINE_BEGIN ===
-import importlib as _v3x_820_imp
-import re as _v3x_820_re
+# === V3X_V830_ENGINE_BEGIN ===
+import importlib as _v3x_830_imp
+import re as _v3x_830_re
 
-_V3X_820_INVITE_RE = _v3x_820_re.compile(
+_V3X_830_INVITE_RE = _v3x_830_re.compile(
     r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|ble\.ir|eitaa\.com|rubika\.ir|t\.me|telegram\.me)/(?:joinchat/|\+|join/)([A-Za-z0-9_-]{4,})",
-    _v3x_820_re.IGNORECASE,
+    _v3x_830_re.IGNORECASE,
 )
-_V3X_820_PUBLIC_RE = _v3x_820_re.compile(
+_V3X_830_PUBLIC_RE = _v3x_830_re.compile(
     r"(?:https?://)?(?:www\.)?(?:splus\.ir|sapp\.ir|t\.me|telegram\.me)/([A-Za-z0-9_]{3,})(?:/(\d+))?",
-    _v3x_820_re.IGNORECASE,
+    _v3x_830_re.IGNORECASE,
 )
-_V3X_820_MENTION_RE = _v3x_820_re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{3,})")
-_V3X_820_RESERVED = frozenset({
+_V3X_830_MENTION_RE = _v3x_830_re.compile(r"(?<![A-Za-z0-9_])@([A-Za-z0-9_]{3,})")
+_V3X_830_RESERVED = frozenset({
     "joinchat", "join", "s", "c", "iv", "share", "proxy", "addstickers", "bg", "setlanguage", "login", "contact", "bot"
 })
 
-async def _v3x_820_collect_all_dialogs(cli_obj):
-    """دریافت ۱۰۰٪ کل چنل‌ها و گپ‌ها از صفحه اصلی و پوشه بایگانی بدون سقف تعداد"""
+async def _v3x_830_collect_all_dialogs(cli_obj):
+    """دریافت کامل کل ۲۰۰+ گپ و چنل از صفحه اصلی و پوشه بایگانی"""
     if cli_obj is None:
         return []
     if not cli_obj.is_connected():
@@ -840,74 +840,79 @@ async def _v3x_820_collect_all_dialogs(cli_obj):
     all_dlgs = []
     seen_ids = set()
     try:
-        for fld_id in (0, 1):
-            try:
-                async for d in raw_c.iter_dialogs(limit=None, folder=fld_id):
-                    did = getattr(d, "id", None)
-                    key = did if did is not None else id(d)
-                    if key not in seen_ids:
-                        seen_ids.add(key)
-                        all_dlgs.append(d)
-            except TypeError:
-                async for d in raw_c.iter_dialogs(limit=None):
-                    did = getattr(d, "id", None)
-                    key = did if did is not None else id(d)
-                    if key not in seen_ids:
-                        seen_ids.add(key)
-                        all_dlgs.append(d)
-                break
-            except Exception:
-                pass
-
-        if not all_dlgs:
-            res = await raw_c.get_dialogs(limit=None)
-            for d in res or []:
+        # دریافت بدون فیلتر پوشه با سقف 1000
+        try:
+            res_all = await raw_c.get_dialogs(limit=1000)
+            for d in res_all or []:
                 did = getattr(d, "id", None)
                 key = did if did is not None else id(d)
                 if key not in seen_ids:
                     seen_ids.add(key)
                     all_dlgs.append(d)
+        except Exception:
+            pass
+
+        # دریافت مجزا از پوشه اصلی (0) و پوشه بایگانی (1) با سقف 1000
+        for fld_id in (0, 1):
+            try:
+                res_f = await raw_c.get_dialogs(limit=1000, folder=fld_id)
+                for d in res_f or []:
+                    did = getattr(d, "id", None)
+                    key = did if did is not None else id(d)
+                    if key not in seen_ids:
+                        seen_ids.add(key)
+                        all_dlgs.append(d)
+            except Exception:
+                try:
+                    async for d in raw_c.iter_dialogs(limit=1000, folder=fld_id):
+                        did = getattr(d, "id", None)
+                        key = did if did is not None else id(d)
+                        if key not in seen_ids:
+                            seen_ids.add(key)
+                            all_dlgs.append(d)
+                except Exception:
+                    pass
     finally:
         _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
     return all_dlgs
 
-def _v3x_820_extract_links(texts: list[str], ignore_set: set[str]) -> list[str]:
+def _v3x_830_extract_links(texts: list[str], ignore_set: set[str]) -> list[str]:
     seen = set()
     out = []
     for t in texts:
         if not t:
             continue
-        for m in _V3X_820_INVITE_RE.finditer(t):
+        for m in _V3X_830_INVITE_RE.finditer(t):
             h = m.group(1).strip()
             lk = f"https://splus.ir/joinchat/{h}"
             if h and lk.lower() not in seen:
                 seen.add(lk.lower())
                 out.append(lk)
-        for m in _V3X_820_PUBLIC_RE.finditer(t):
+        for m in _V3X_830_PUBLIC_RE.finditer(t):
             if m.group(2):
                 continue
             u = m.group(1).strip()
             ul = u.lower()
-            if ul not in _V3X_820_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
+            if ul not in _V3X_830_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
                 seen.add(f"@{ul}")
                 out.append(f"@{u}")
-        for m in _V3X_820_MENTION_RE.finditer(t):
+        for m in _V3X_830_MENTION_RE.finditer(t):
             u = m.group(1).strip()
             ul = u.lower()
-            if ul not in _V3X_820_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
+            if ul not in _V3X_830_RESERVED and ul not in ignore_set and f"@{ul}" not in seen:
                 seen.add(f"@{ul}")
                 out.append(f"@{u}")
     return out
 
-async def _v3x_820_mute_and_archive(raw_c, target_chat) -> bool:
+async def _v3x_830_mute_and_archive(raw_c, target_chat) -> bool:
     if raw_c is None or target_chat is None:
         return False
     fn_acc = fn_fld = tl_typ = None
     for pkg in ("splusthon", "telethon"):
         try:
-            fn_acc = _v3x_820_imp.import_module(f"{pkg}.tl.functions.account")
-            fn_fld = _v3x_820_imp.import_module(f"{pkg}.tl.functions.folders")
-            tl_typ = _v3x_820_imp.import_module(f"{pkg}.tl.types")
+            fn_acc = _v3x_830_imp.import_module(f"{pkg}.tl.functions.account")
+            fn_fld = _v3x_830_imp.import_module(f"{pkg}.tl.functions.folders")
+            tl_typ = _v3x_830_imp.import_module(f"{pkg}.tl.types")
             break
         except Exception:
             continue
@@ -952,13 +957,13 @@ async def _v3x_820_mute_and_archive(raw_c, target_chat) -> bool:
         pass
     return ok
 
-async def _v3x_820_join_group(cli_wrap, raw_c, link_s: str):
-    inv = _V3X_820_INVITE_RE.search(link_s)
+async def _v3x_830_join_group(cli_wrap, raw_c, link_s: str):
+    inv = _V3X_830_INVITE_RE.search(link_s)
     fn_msg = fn_chn = None
     for pkg in ("splusthon", "telethon"):
         try:
-            fn_msg = _v3x_820_imp.import_module(f"{pkg}.tl.functions.messages")
-            fn_chn = _v3x_820_imp.import_module(f"{pkg}.tl.functions.channels")
+            fn_msg = _v3x_830_imp.import_module(f"{pkg}.tl.functions.messages")
+            fn_chn = _v3x_830_imp.import_module(f"{pkg}.tl.functions.channels")
             break
         except Exception:
             continue
@@ -1020,8 +1025,8 @@ async def _v3x_820_join_group(cli_wrap, raw_c, link_s: str):
                             break
     return ent
 
-class _V3X_820_AllDialogsClientProxy:
-    """واسط کلاینت برای تحویل کل ۲۰۰+ گپ (فعال + بایگانی) به فوروارد خودکار و رفع محدودیت ۱۰ گپ"""
+class _V3X_830_AllDialogsClientProxy:
+    """واسط کلاینت برای تحویل کل ۲۰۰+ گپ (فعال + بایگانی) به فوروارد خودکار"""
     def __init__(self, real_cli):
         object.__setattr__(self, "_real", real_cli)
 
@@ -1029,14 +1034,14 @@ class _V3X_820_AllDialogsClientProxy:
         real = object.__getattribute__(self, "_real")
         if item == "_cli":
             inner = getattr(real, "_cli", None)
-            return _V3X_820_AllDialogsClientProxy(inner) if inner is not None else self
+            return _V3X_830_AllDialogsClientProxy(inner) if inner is not None else self
         if item == "get_dialogs":
             async def _all_get_dialogs(*args, **kwargs):
-                return await _v3x_820_collect_all_dialogs(real)
+                return await _v3x_830_collect_all_dialogs(real)
             return _all_get_dialogs
         if item == "iter_dialogs":
             async def _all_iter_dialogs(*args, **kwargs):
-                items = await _v3x_820_collect_all_dialogs(real)
+                items = await _v3x_830_collect_all_dialogs(real)
                 for d in items:
                     yield d
             return _all_iter_dialogs
@@ -1070,7 +1075,10 @@ class _V3X_820_AllDialogsClientProxy:
             return await real(request, *args, **kwargs)
         finally:
             _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
-# === V3X_V820_ENGINE_END ===
+# === V3X_V830_ENGINE_END ===
+
+
+
 
 
 
@@ -1581,7 +1589,7 @@ async def main(page: ft.Page):
 
     async def fetch_dialogs(lim=None):
         c = get_client()
-        all_d = await _v3x_820_collect_all_dialogs(c)
+        all_d = await _v3x_830_collect_all_dialogs(c)
         out = []
         for d in all_d:
             ent = getattr(d, 'entity', None)
@@ -2508,7 +2516,16 @@ async def main(page: ft.Page):
 
 
 
+
         def build_af_ld_like_am():
+            def _bdr(col_hex: str):
+                try:
+                    if hasattr(ft, "border") and hasattr(ft.border, "all"):
+                        return ft.border.all(1, col_hex)
+                except Exception:
+                    pass
+                return None
+
             try:
                 ld_selected = {}
                 ld_dialogs = []
@@ -2523,21 +2540,21 @@ async def main(page: ft.Page):
                         except Exception:
                             pass
 
-                def _pill_btn(lbl: str, fn, bg: str = "#991B1B", h: int = 40, full_w: bool = False):
+                def _pill_btn(lbl: str, fn, bg: str = "#991B1B", h: int = 38, full_w: bool = False):
                     btn_c = ft.Container(
                         bgcolor=bg,
                         padding=10,
-                        border_radius=20,
+                        border_radius=16,
                         height=h,
                         on_click=fn,
-                        content=ft.Text(lbl, color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
+                        content=ft.Text(lbl, color="#FFFFFF", size=12, weight="bold"),
                     )
                     if full_w:
                         btn_c.expand = True
                     return btn_c
 
                 stat_txt = ft.Text(
-                    "روی «دریافت کل چنل‌ها» بزنید تا کل چنل‌ها و لینکدونی‌ها لیست شوند؛ پس از انتخاب، در کل گپ‌ها عضو و بایگانی می‌شود.",
+                    "روی «دریافت کل چنل‌ها» بزنید تا تمام لینکدونی‌ها لیست شوند؛ پس از انتخاب، در کل گپ‌ها عضو و بایگانی می‌شود.",
                     size=11,
                     color="#6EE7B7",
                 )
@@ -2545,9 +2562,9 @@ async def main(page: ft.Page):
                     "چنل انتخابی: 0  |  گپ استخراج‌شده: 0  |  عضویت موفق: 0  |  میوت و بایگانی: 0",
                     size=11,
                     color="#FBBF24",
-                    weight=ft.FontWeight.BOLD,
+                    weight="bold",
                 )
-                list_col = ft.Column(spacing=5, scroll=ft.ScrollMode.AUTO, height=180)
+                list_col = ft.Column(spacing=5, scroll="auto", height=175)
 
                 def _render(q: str = ""):
                     ql = (q or "").strip().lower()
@@ -2574,23 +2591,23 @@ async def main(page: ft.Page):
 
                         row_card = ft.Container(
                             bgcolor="#181820" if not is_sel else "#1E1B24",
-                            border=ft.Border.all(1, "#EF4444" if is_sel else "#2D2D3A"),
+                            border=_bdr("#EF4444" if is_sel else "#2D2D3A"),
                             border_radius=12,
                             padding=8,
                             on_click=_toggle_row,
                             content=ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                alignment="spaceBetween",
                                 controls=[
                                     ft.Container(
                                         bgcolor=badge_bg,
-                                        border_radius=16,
+                                        border_radius=14,
                                         padding=6,
-                                        content=ft.Text(badge_txt, size=11, color=badge_col, weight=ft.FontWeight.BOLD),
+                                        content=ft.Text(badge_txt, size=11, color=badge_col, weight="bold"),
                                     ),
                                     ft.Row(
                                         spacing=6,
                                         controls=[
-                                            ft.Text(f"{ttl[:25]}", size=12, color="#F4F4F5", weight=ft.FontWeight.BOLD),
+                                            ft.Text(f"{ttl[:25]}", size=12, color="#F4F4F5", weight="bold"),
                                             ft.Text("📢" if is_ch else "👥", size=13),
                                         ],
                                     ),
@@ -2623,7 +2640,6 @@ async def main(page: ft.Page):
                     label="تعداد پست هر لینکدونی",
                     value="100",
                     width=145,
-                    keyboard_type=ft.KeyboardType.NUMBER,
                     bgcolor="#14141B",
                     border_color="#7F1D1D",
                     border_radius=12,
@@ -2632,7 +2648,6 @@ async def main(page: ft.Page):
                     label="تاخیر عضویت (ثانیه)",
                     value="1.2",
                     width=145,
-                    keyboard_type=ft.KeyboardType.NUMBER,
                     bgcolor="#14141B",
                     border_color="#7F1D1D",
                     border_radius=12,
@@ -2644,7 +2659,7 @@ async def main(page: ft.Page):
                     _u()
                     try:
                         c = get_client()
-                        all_d = await _v3x_820_collect_all_dialogs(c)
+                        all_d = await _v3x_830_collect_all_dialogs(c)
                         ld_dialogs.clear()
                         ld_selected.clear()
                         ch_list = []
@@ -2668,7 +2683,7 @@ async def main(page: ft.Page):
                         ld_dialogs.extend(ch_list + gr_list)
                         ld_state["only_ch"] = False
                         _render(srch_box.value or "")
-                        stat_txt.value = f"✅ کل چت‌ها و چنل‌ها دریافت شد: {len(ch_list)} چنل و {len(gr_list)} گپ (مجموع {len(ld_dialogs)} مورد)."
+                        stat_txt.value = f"✅ کل چت‌ها دریافت شد: {len(ch_list)} چنل و {len(gr_list)} گپ (مجموع {len(ld_dialogs)} مورد)."
                         stat_txt.color = "#6EE7B7"
                     except Exception as ex:
                         stat_txt.value = f"❌ خطا در دریافت چنل‌ها: {ex}"
@@ -2731,7 +2746,7 @@ async def main(page: ft.Page):
                             stat_txt.color = "#FBBF24"
                             _u()
                             try:
-                                ld_e = await _v3x_820_join_group(c, raw_c, item)
+                                ld_e = await _v3x_830_join_group(c, raw_c, item)
                                 if ld_e is not None:
                                     ign.add(item.lstrip("@").lower())
                                     async for m in raw_c.iter_messages(ld_e, limit=p_lim):
@@ -2751,7 +2766,7 @@ async def main(page: ft.Page):
                             ld_done += 1
                             _upd_c()
 
-                        links = _v3x_820_extract_links(texts, ign)
+                        links = _v3x_830_extract_links(texts, ign)
                         found_g = len(links)
                         _upd_c()
                         if not links:
@@ -2770,13 +2785,13 @@ async def main(page: ft.Page):
                             try:
                                 if not c.is_connected():
                                     await c.connect()
-                                ge = await _v3x_820_join_group(c, raw_c, gl)
+                                ge = await _v3x_830_join_group(c, raw_c, gl)
                                 if ge is not None:
                                     pid = getattr(ge, "id", None) or getattr(ge, "channel_id", None) or str(ge)
                                     if pid not in seen_ids:
                                         seen_ids.add(pid)
                                         joined_g += 1
-                                    if await _v3x_820_mute_and_archive(raw_c, ge):
+                                    if await _v3x_830_mute_and_archive(raw_c, ge):
                                         arch_g += 1
                                     _upd_c()
                             except Exception as jx:
@@ -2808,20 +2823,20 @@ async def main(page: ft.Page):
                     bgcolor="#121217",
                     padding=12,
                     border_radius=16,
-                    border=ft.Border.all(1.2, "#7F1D1D"),
+                    border=_bdr("#7F1D1D"),
                     content=ft.Column(
                         spacing=8,
                         controls=[
                             ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                alignment="spaceBetween",
                                 controls=[
                                     _pill_btn("🔄 دریافت کل چنل‌ها", _load_all_channels, bg="#881337", h=38),
-                                    ft.Text("👑 عضویت از لینکدونی (مثل اد ممبر)", size=14, weight=ft.FontWeight.BOLD, color="#FBBF24"),
+                                    ft.Text("👑 عضویت از لینکدونی (مثل اد ممبر)", size=14, weight="bold", color="#FBBF24"),
                                 ],
                             ),
                             ft.Container(
                                 bgcolor="#0B291E",
-                                border=ft.Border.all(1, "#10B981"),
+                                border=_bdr("#10B981"),
                                 border_radius=12,
                                 padding=8,
                                 content=stat_txt,
@@ -2839,7 +2854,7 @@ async def main(page: ft.Page):
                                 bgcolor="#14141B",
                                 padding=6,
                                 border_radius=12,
-                                border=ft.Border.all(1, "#2D2D3A"),
+                                border=_bdr("#2D2D3A"),
                                 content=list_col,
                             ),
                             man_box,
@@ -2859,8 +2874,7 @@ async def main(page: ft.Page):
                     bgcolor="#121217",
                     padding=10,
                     border_radius=12,
-                    border=ft.Border.all(1, "#EF4444"),
-                    content=ft.Text(f"⚠️ خطا: {_ui_err}", size=11, color="#FCA5A5"),
+                    content=ft.Text(f"⚠️ خطای پنل لینکدونی: {_ui_err}", size=11, color="#FCA5A5"),
                 )
 
         def build_chats():
@@ -3986,6 +4000,9 @@ async def main(page: ft.Page):
         def build_auto_forward():
             _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
             _orig_gc_af = get_client
+            def get_client(): return _V3X_830_AllDialogsClientProxy(_orig_gc_af())
+            _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
+            _orig_gc_af = get_client
             def get_client(): return _V3X_820_AllDialogsClientProxy(_orig_gc_af())
             FWD_MAIN_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_main_acc_autofwd_cfg.json")
             user_fwd_cfg = load_json(FWD_MAIN_CFG_FILE, {
@@ -4281,7 +4298,7 @@ async def main(page: ft.Page):
                 ft.Container(
                     bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1.2, BORDER_ACTIVE),
                     content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
-                     build_af_ld_like_am(), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                    build_af_ld_like_am(), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                             ft.Text("👑 فوروارد خودکار با اکانت شما", size=14, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                             rel_fwd_b,
                         ]),
@@ -4442,7 +4459,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.2.0"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/8.3.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
