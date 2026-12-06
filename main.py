@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "6.8.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "7.0.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -418,6 +418,7 @@ class _V3XTelegramCompatClient:
 # === V3X_GODMODE_ENGINE_BEGIN ===
 import gc as _v3x_gc
 import gzip as _v3x_gzip
+import socket as _v3x_socket
 import types as _v3x_types
 import unicodedata as _v3x_ud
 
@@ -435,13 +436,14 @@ _V3X_GOD_STATE = {
     "last_ui_flush": 0.0,
     "ui_pending": False,
     "last_gc": 0.0,
+    "last_yield": 0.0,
 }
 
 _V3X_PEER_CACHE = {}
 _V3X_NOOP_PACKET = _v3x_types.SimpleNamespace(CONSTRUCTOR_ID=0x00000000, SUBCLASS_OF_ID=0x00000000)
 
 _V3X_SYSTEM_CIDS = frozenset({
-    0xf35c6d01,  # RpcResult
+    0xf35c6d01,  # RpcResult (پاسخ تایید ارسال پیام‌های خودتان)
     0x73f1f8dc,  # MsgContainer
     0x62d6b459,  # MsgsAck
     0x347773c5,  # Pong
@@ -465,7 +467,7 @@ def _v3x_clean_preview_text(raw_t: str, max_len: int = 42) -> str:
 
 def _v3x_maybe_gc(force: bool = False):
     now = time.monotonic()
-    if force or (now - _V3X_GOD_STATE["last_gc"] >= 10.0):
+    if force or (now - _V3X_GOD_STATE["last_gc"] >= 5.0):
         _V3X_GOD_STATE["last_gc"] = now
         try:
             _v3x_gc.collect(0)
@@ -478,13 +480,36 @@ def _v3x_god_record_rx(is_update: bool = True, weight: int = 1) -> bool:
     _V3X_GOD_STATE["dropped"] += weight
     return True
 
+def _v3x_enable_tcp_keepalive(sender_obj):
+    try:
+        conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
+        if conn is None:
+            return
+        writer = getattr(conn, "_writer", None)
+        if writer is None:
+            return
+        sock = writer.get_extra_info("socket")
+        if sock is not None and not getattr(sock, "_v3x_ka_set", False):
+            sock.setsockopt(_v3x_socket.SOL_SOCKET, _v3x_socket.SO_KEEPALIVE, 1)
+            for opt_name, val in (("TCP_KEEPIDLE", 10), ("TCP_KEEPINTVL", 5), ("TCP_KEEPCNT", 3), ("TCP_NODELAY", 1)):
+                opt = getattr(_v3x_socket, opt_name, None)
+                if opt is not None:
+                    try:
+                        proto = _v3x_socket.IPPROTO_TCP
+                        sock.setsockopt(proto, opt, val)
+                    except Exception:
+                        pass
+            sock._v3x_ka_set = True
+    except Exception:
+        pass
+
 def _v3x_patch_wire_exact_skip():
-    """حذف متن و رم اسپم حریف ضمن ارسال رسید MsgsAck به سرور تا اتصال هرگز قطع نشود"""
+    """حفظ ۱۰۰٪ تاییدیه‌های ارسال (RpcResult) و حذف آنی پیام‌های اسپم حریف حتی داخل GzipPacked"""
     for base_pkg in ("splusthon", "telethon"):
         try:
             core_mod = importlib.import_module(f"{base_pkg}.tl.core")
             mc_cls = getattr(core_mod, "MsgContainer", None)
-            if mc_cls is not None and not getattr(mc_cls, "_v3x_mc_v680", False):
+            if mc_cls is not None and not getattr(mc_cls, "_v3x_mc_v700", False):
                 orig_mc_reader = mc_cls.from_reader
                 try:
                     tlm_mod = importlib.import_module(f"{base_pkg}.tl.tlmessage")
@@ -502,6 +527,8 @@ def _v3x_patch_wire_exact_skip():
                         kept = []
                         allow_bulk = (_V3X_GOD_STATE.get("allow_bulk", 0) > 0)
                         reader_cls = type(reader)
+                        last_drop_ack = None
+                        dropped_here = 0
 
                         for _ in range(count):
                             msg_id = reader.read_long()
@@ -522,11 +549,20 @@ def _v3x_patch_wire_exact_skip():
                                     else:
                                         kept.append(_v3x_types.SimpleNamespace(msg_id=msg_id, seq_no=seq_no, obj=obj))
                             else:
-                                _V3X_GOD_STATE["dropped"] += 1
+                                dropped_here += 1
+                                if seq_no % 2 == 1:
+                                    last_drop_ack = (msg_id, seq_no)
+
+                        if dropped_here > 0:
+                            _V3X_GOD_STATE["dropped"] += dropped_here
+                            _V3X_GOD_STATE["flood_mode"] = True
+                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.5
+                            if last_drop_ack is not None:
+                                m_id, s_no = last_drop_ack
                                 if _tlm is not None:
-                                    kept.append(_tlm(msg_id, seq_no, _V3X_NOOP_PACKET))
+                                    kept.append(_tlm(m_id, s_no, _V3X_NOOP_PACKET))
                                 else:
-                                    kept.append(_v3x_types.SimpleNamespace(msg_id=msg_id, seq_no=seq_no, obj=_V3X_NOOP_PACKET))
+                                    kept.append(_v3x_types.SimpleNamespace(msg_id=m_id, seq_no=s_no, obj=_V3X_NOOP_PACKET))
 
                         return cls(kept)
                     except Exception:
@@ -534,14 +570,14 @@ def _v3x_patch_wire_exact_skip():
                         return _orig(reader)
 
                 mc_cls.from_reader = _exact_skip_container
-                mc_cls._v3x_mc_v680 = True
+                mc_cls._v3x_mc_v700 = True
 
             gz_cls = getattr(core_mod, "GzipPacked", None)
-            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_v680", False):
+            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_v700", False):
                 orig_gz_reader = gz_cls.from_reader
 
                 @classmethod
-                def _zero_ram_gz_reader(cls, reader, _orig=orig_gz_reader):
+                def _smart_gz_reader(cls, reader, _orig=orig_gz_reader):
                     if not (_V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False)):
                         return _orig(reader)
                     if _V3X_GOD_STATE.get("allow_bulk", 0) > 0:
@@ -549,6 +585,17 @@ def _v3x_patch_wire_exact_skip():
                     start_pos = reader.tell_position()
                     try:
                         packed_bytes = reader.tgread_bytes()
+                        plen = len(packed_bytes)
+                        # فقط زمانی که هیچ ارسالی در جریان نیست بسته فشرده را بدون باز کردن دور می‌ریزیم
+                        if _V3X_GOD_STATE.get("pending_rpcs", 0) <= 0 and not _V3X_GOD_STATE.get("sending_active", False):
+                            est = max(10, plen // 50)
+                            del packed_bytes
+                            _V3X_GOD_STATE["dropped"] += est
+                            _V3X_GOD_STATE["flood_mode"] = True
+                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.5
+                            return _V3X_NOOP_PACKET
+
+                        # حین ارسال: باز کردن فوق‌سریع برای استخراج تاییدیه ارسال خودتان و حذف اسپم حریف
                         unpacked = _v3x_gzip.decompress(packed_bytes)
                         del packed_bytes
                         if len(unpacked) < 4:
@@ -557,7 +604,7 @@ def _v3x_patch_wire_exact_skip():
                         if inner_cid in _V3X_SYSTEM_CIDS:
                             sub_r = type(reader)(unpacked)
                             return sub_r.tgread_object()
-                        est = max(5, len(unpacked) // 90)
+                        est = max(10, len(unpacked) // 70)
                         del unpacked
                         _V3X_GOD_STATE["dropped"] += est
                         return _V3X_NOOP_PACKET
@@ -565,13 +612,44 @@ def _v3x_patch_wire_exact_skip():
                         reader.set_position(start_pos)
                         return _orig(reader)
 
-                gz_cls.from_reader = _zero_ram_gz_reader
-                gz_cls._v3x_gz_v680 = True
+                gz_cls.from_reader = _smart_gz_reader
+                gz_cls._v3x_gz_v700 = True
         except Exception:
             pass
 
 def _v3x_hook_connection_recv(sender_obj):
-    return
+    if sender_obj is None:
+        return
+    _v3x_enable_tcp_keepalive(sender_obj)
+    conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
+    if conn is None or getattr(conn, "_v3x_recv_v700", False):
+        return
+    orig_recv = getattr(conn, "recv", None)
+    if not callable(orig_recv):
+        return
+
+    async def _cooperative_recv(*args, **kwargs):
+        data = await orig_recv(*args, **kwargs)
+        if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
+            now = time.monotonic()
+            if _V3X_GOD_STATE["flood_mode"] and now >= _V3X_GOD_STATE["flood_until"]:
+                _V3X_GOD_STATE["flood_mode"] = False
+            p_cnt = len(getattr(sender_obj, "_pending_state", None) or {})
+            _V3X_GOD_STATE["pending_rpcs"] = p_cnt
+            dlen = len(data) if data else 0
+            if dlen > 900 and _V3X_GOD_STATE.get("allow_bulk", 0) <= 0 and p_cnt == 0:
+                _V3X_GOD_STATE["flood_mode"] = True
+                _V3X_GOD_STATE["flood_until"] = now + 3.5
+
+            if _V3X_GOD_STATE["flood_mode"] and p_cnt == 0 and not _V3X_GOD_STATE["sending_active"] and _V3X_GOD_STATE.get("allow_bulk", 0) <= 0:
+                await asyncio.sleep(0.08)
+            elif now - _V3X_GOD_STATE["last_yield"] >= 0.006:
+                _V3X_GOD_STATE["last_yield"] = now
+                await asyncio.sleep(0)
+        return data
+
+    conn.recv = _cooperative_recv
+    conn._v3x_recv_v700 = True
 
 def _v3x_install_godmode_shield(cli):
     if cli is None:
@@ -584,15 +662,19 @@ def _v3x_install_godmode_shield(cli):
 
     sender = getattr(raw_cli, "_sender", None)
     if sender is not None:
+        _v3x_hook_connection_recv(sender)
         orig_proc = getattr(sender, "_process_message", None)
         if callable(orig_proc):
             def _guarded_process_message(message, *args, **kwargs):
                 if message is None or getattr(message, "obj", None) is None:
                     return None
+                _v3x_hook_connection_recv(sender)
                 if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
                     uname = type(message.obj).__name__
                     if uname.startswith("Update") and ("Sent" not in uname):
                         _V3X_GOD_STATE["dropped"] += 1
+                        _V3X_GOD_STATE["flood_mode"] = True
+                        _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.5
                         message.obj = _V3X_NOOP_PACKET
                     elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus")):
                         _V3X_GOD_STATE["dropped"] += 1
@@ -629,6 +711,14 @@ def _v3x_install_godmode_shield(cli):
                     return None
                 return orig_su(*args, **kwargs)
             sess.set_update_state = _guarded_set_state
+
+    orig_conn_fn = getattr(raw_cli, "connect", None)
+    if callable(orig_conn_fn):
+        async def _guarded_connect(*args, **kwargs):
+            res = await orig_conn_fn(*args, **kwargs)
+            _v3x_hook_connection_recv(getattr(raw_cli, "_sender", None))
+            return res
+        raw_cli.connect = _guarded_connect
 
     return cli
 
@@ -1316,67 +1406,65 @@ async def main(page: ft.Page):
     _v3x_reconn_lock = asyncio.Lock()
     _orig_call_send_v640 = _call_send
 
+    def _is_truly_connected(cli_obj) -> bool:
+        try:
+            if not cli_obj.is_connected():
+                return False
+            raw_c = getattr(cli_obj, "_cli", cli_obj)
+            snd = getattr(raw_c, "_sender", None)
+            if snd is not None:
+                if getattr(snd, "_user_connected", True) is False:
+                    return False
+                rl = getattr(snd, "_recv_loop_handle", None)
+                sl = getattr(snd, "_send_loop_handle", None)
+                if (rl is not None and rl.done()) or (sl is not None and sl.done()):
+                    return False
+            return True
+        except Exception:
+            return False
+
     async def _ensure_fast_conn(cli_obj):
-        if cli_obj.is_connected():
+        if _is_truly_connected(cli_obj):
             return
         async with _v3x_reconn_lock:
-            if not cli_obj.is_connected():
-                await asyncio.wait_for(cli_obj.connect(), timeout=8.0)
+            if not _is_truly_connected(cli_obj):
+                try:
+                    raw_c = getattr(cli_obj, "_cli", cli_obj)
+                    snd = getattr(raw_c, "_sender", None)
+                    p_map = getattr(snd, "_pending_state", None)
+                    if isinstance(p_map, dict):
+                        for _st_item in list(p_map.values()):
+                            fut = getattr(_st_item, "future", None)
+                            if fut is not None and not fut.done():
+                                fut.set_exception(ConnectionError("socket_reset"))
+                        p_map.clear()
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(cli_obj.disconnect(), timeout=1.0)
+                except Exception:
+                    pass
+                await asyncio.wait_for(cli_obj.connect(), timeout=7.0)
+                _v3x_hook_connection_recv(getattr(getattr(cli_obj, "_cli", cli_obj), "_sender", None))
 
     async def _call_send(fn, peer, txt: str, rep=None):
         _V3X_GOD_STATE["sending_active"] = True
-        for _try_i in (1, 2, 3):
-            try:
-                return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=8.0)
-            except Exception as _send_ex:
-                err_s = str(_send_ex).lower()
-                if "flood" in err_s or "wait" in err_s or _try_i == 3:
-                    raise
+        _V3X_GOD_STATE["pending_rpcs"] = _V3X_GOD_STATE.get("pending_rpcs", 0) + 1
+        try:
+            for _try_i in (1, 2, 3, 4):
                 try:
-                    await _ensure_fast_conn(get_client())
-                except Exception:
-                    pass
-                await asyncio.sleep(0.03)
-    async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None) -> bool:
-        cli = get_client()
-        sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-        if not callable(sfn): return False
-        exact_text = (text or "").strip()
-        if not exact_text: return False
-
-        burst_n = st.get("_burst_counter", 0) + 1
-        st["_burst_counter"] = burst_n
-        if burst_n % 35 == 0:
-            await asyncio.sleep(0.04)
-
-        eff_rep = random.choice(rpool) if (rep is None and rpool and random.random() < 0.5) else rep
-        for att in range(1, 4):
-            try:
-                if not cli.is_connected():
-                    await ensure_online(cli, True)
-                    cli = get_client()
-                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-                    peer = await resolve_peer(cli, raw_t)
-                await _call_send(sfn, peer, exact_text, eff_rep)
-                st["last_net_ok"] = time.monotonic()
-                return True
-            except Exception as ex:
-                err_low = str(ex).lower()
-                w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_low)) else None)
-                if w:
-                    slp = min(int(w) + 1, 20)
-                    if flood_box is not None: flood_box[0] = slp
-                    await asyncio.sleep(slp)
-                    if flood_box is not None: flood_box[0] = 0
-                    continue
-                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "timeout", "socket", "eof")):
-                    await ensure_online(cli, True)
-                    cli = get_client()
-                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-                st["entity_cache"].pop((raw_t or "").strip(), None)
-                peer = await resolve_peer(cli, raw_t)
-                await asyncio.sleep(0.15 * att)
-        return False
+                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=3.8)
+                except Exception as _send_ex:
+                    err_s = str(_send_ex).lower()
+                    if "flood" in err_s or "wait" in err_s or _try_i == 4:
+                        raise
+                    try:
+                        await _ensure_fast_conn(get_client())
+                    except Exception:
+                        pass
+                    await asyncio.sleep(0.015)
+        finally:
+            _V3X_GOD_STATE["pending_rpcs"] = max(0, _V3X_GOD_STATE.get("pending_rpcs", 1) - 1)
 
     _orig_send_pipeline_v670 = send_pipeline_msg
 
@@ -1384,19 +1472,19 @@ async def main(page: ft.Page):
         _V3X_GOD_STATE["sending_active"] = True
         if peer is None and raw_t:
             peer = await resolve_peer(c, raw_t)
-        for _att_p in (1, 2, 3):
+        for _att_p in (1, 2, 3, 4):
             try:
                 await _ensure_fast_conn(c)
                 return await _orig_send_pipeline_v670(c, peer, raw_t, text, rep=rep, rpool=rpool, flood_box=flood_box)
             except Exception as _pipe_ex:
                 err_s = str(_pipe_ex).lower()
-                if "flood" in err_s or "wait" in err_s or _att_p == 3:
+                if "flood" in err_s or "wait" in err_s or _att_p == 4:
                     raise
                 try:
                     await _ensure_fast_conn(c)
                 except Exception:
                     pass
-                await asyncio.sleep(0.03)
+                await asyncio.sleep(0.015)
     async def _resolve_bg_helper_peer(cli, force_refresh: bool = False):
         from splusthon.tl.functions.contacts import ImportContactsRequest
         from splusthon.tl.types import InputPhoneContact
@@ -1920,7 +2008,21 @@ async def main(page: ft.Page):
             )
             page.update()
 
+    async def _v3x_socket_guardian_2s():
+        while _V3X_GOD_STATE.get("logged_in", False):
+            await asyncio.sleep(2.0)
+            if not _V3X_GOD_STATE.get("logged_in", False):
+                break
+            try:
+                c_g = get_client()
+                if not _is_truly_connected(c_g):
+                    await _ensure_fast_conn(c_g)
+                _v3x_maybe_gc(force=False)
+            except Exception:
+                pass
+
     def _build_dashboard_inner():
+        asyncio.create_task(_v3x_socket_guardian_2s())
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
@@ -3583,7 +3685,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/6.8"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/7.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
