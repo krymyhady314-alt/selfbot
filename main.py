@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.5.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -4476,7 +4476,7 @@ async def main(page: ft.Page):
                     fwd_chats_col.controls.append(ft.Text("موردی در این دسته یافت نشد.", size=11, color=TEXT_MUTED))
                     return
                 icons = {"channel": "📢", "group": "👥", "pv": "👤", "user": "👤"}
-                for it in items[:1000]:
+                for it in items[:25]:
                     cid, title, kind = str(it["id"]), it["title"], it.get("kind", "group")
                     sel = str(st.get("fwd_src_id", "")) == cid
                     fwd_chats_col.controls.append(ft.Container(
@@ -4550,8 +4550,8 @@ async def main(page: ft.Page):
                     await ensure_online(main_cli, False)
                     info = st["dialog_entities"].get(cid_str, {})
                     p_main = info.get("input") or info.get("entity") or (int(cid_str) if cid_str.lstrip("-").isdigit() else cid_str)
-                    raw_msgs = await to_list(main_cli.get_messages(p_main, limit=1000), timeout=8.0)
-                    for m in raw_msgs[:1000]:
+                    raw_msgs = await to_list(main_cli.get_messages(p_main, limit=25), timeout=8.0)
+                    for m in raw_msgs[:25]:
                         mid = getattr(m, "id", None) if not isinstance(m, dict) else m.get("id")
                         if mid is None:
                             continue
@@ -4559,7 +4559,7 @@ async def main(page: ft.Page):
                         if not txt:
                             media = getattr(m, "media", None) if not isinstance(m, dict) else m.get("media")
                             txt = "📎 پیام رسانه‌ای / فایل / استیکر" if media else "پیام بدون متن"
-                        prev = " ".join(str(txt).split())[:55]
+                        prev = " ".join(str(txt).split())[:25]
                         parsed_msgs.append({"id": mid, "preview": prev})
                 except Exception as ex:
                     set_fs(f"❌ خطا در دریافت پیام‌ها: {ex}", RED_NEON)
@@ -4861,7 +4861,7 @@ def _v3x_run_ota_if_available():
         ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
         remote_src = ""
         try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.5.0"})
+            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.6.0"})
             with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
                 if resp.status == 200:
                     txt = resp.read().decode("utf-8", errors="ignore")
