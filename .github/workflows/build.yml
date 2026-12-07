@@ -822,7 +822,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             rm -rf build
-            if flet build apk --arch arm64-v8a --verbose; then
+            if flet build apk --arch arm64-v8a
               break
             fi
             echo "Attempt $i failed, retrying in 15s..."
@@ -837,7 +837,7 @@ jobs:
         run: |
           for i in 1 2 3; do
             rm -rf build
-            if flet build apk --arch armeabi-v7a --verbose; then
+            if flet build apk --arch arm64-v8a
               break
             fi
             echo "Attempt $i failed, retrying in 15s..."
