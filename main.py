@@ -3478,7 +3478,7 @@ def _active_paths():
                             await asyncio.sleep(0.55)
                             if not st["multi_running"]: break
                             if flood_box[0] > 0:
-                                set_ms(f"⏳ مکث سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ms(f"⚡ مکث ضدلیمت تلگرام (0.2ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
                                 set_ms(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
@@ -3493,6 +3493,7 @@ def _active_paths():
                             rt = tgts[rem // n_m]
                             tx = msgs[rem % n_m]
                             ok = await send_pipeline_msg(c, peers[rt], rt, tx, reps[rt], rpool if n_t == 1 else None, flood_box)
+                            if st.get("platform") == "telegram": await asyncio.sleep(0.2)
                             if ok: box["done"] += 1
                             else: box["fail"] += 1
                             if dly > 0 and box["idx"] < total and st["multi_running"]:
@@ -3570,7 +3571,7 @@ def _active_paths():
                             await asyncio.sleep(0.55)
                             if not st["turbo_running"]: break
                             if flood_box[0] > 0:
-                                set_ts(f"⏳ مکث سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ts(f"⚡ مکث ضدلیمت تلگرام (0.2ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
                                 set_ts(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
@@ -3582,6 +3583,7 @@ def _active_paths():
                             if i >= total: break
                             box["idx"] = i + 1
                             ok = await send_pipeline_msg(c, peer, raw_t, txt, rep, rpool, flood_box)
+                            if st.get("platform") == "telegram": await asyncio.sleep(0.2)
                             if ok: box["done"] += 1
                             else: box["fail"] += 1
                             if dly > 0 and box["idx"] < total and st["turbo_running"]:
