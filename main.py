@@ -1753,7 +1753,14 @@ async def main(page: ft.Page):
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
     now_t = datetime.datetime.now(TEHRAN_TZ)
 
-    def _active_paths():
+    # === V3X_TG_PACER_HELPER ===
+async def _v3x_tg_pace(client_obj=None):
+    target_cli = client_obj if client_obj is not None else st.get("client")
+    is_tg = (st.get("platform") == "telegram") or bool(getattr(target_cli, "_is_telegram", False))
+    if is_tg:
+        await asyncio.sleep(0.2)
+
+def _active_paths():
         if st.get("platform") == "telegram":
             return TG_SESSION_PATH, TG_SAVED_MSGS_FILE, TG_CLOCK_CFG_FILE, TG_CHAN_SCHED_FILE, TG_GRP_BOT_FILE
         return SESSION_PATH, SAVED_MSGS_FILE, CLOCK_CFG_FILE, CHAN_SCHED_FILE, GRP_BOT_FILE
@@ -2590,19 +2597,79 @@ async def main(page: ft.Page):
         st["multi_messages"] = load_json(sm_f, [])
         st["chan_tasks"] = load_json(ch_f, [])
         st["active_group_bots"] = load_json(gb_f, [])
+        if plat == "telegram":
+            page.controls.clear()
+            page.add(
+                ft.Container(
+                    bgcolor=BG_CARD,
+                    padding=20,
+                    border_radius=ft.BorderRadius.all(14),
+                    border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(
+                        spacing=10,
+                        controls=[
+                            ft.Text("✈️ سلف تلگرام", size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                            ft.Text("در حال آماده‌سازی بخش تلگرام...", size=13, color="#F59E0B"),
+                        ],
+                    ),
+                )
+            )
+            try:
+                safe_up()
+            except Exception:
+                pass
+        if plat == "telegram":
+            page.controls.clear()
+            page.add(
+                ft.Container(
+                    bgcolor=BG_CARD,
+                    padding=20,
+                    border_radius=ft.BorderRadius.all(14),
+                    border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(
+                        spacing=10,
+                        controls=[
+                            ft.Text("✈️ سلف تلگرام", size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                            ft.Text("در حال آماده‌سازی بخش تلگرام...", size=13, color="#F59E0B"),
+                        ],
+                    ),
+                )
+            )
+            try:
+                safe_up()
+            except Exception:
+                pass
         try:
             c = get_client()
-            await c.connect()
-            boost_sqlite_session(c, _active_paths()[0])
+            try:
+                await asyncio.wait_for(c.connect(), timeout=6 if plat == "telegram" else 12)
+            except Exception:
+                if plat == "telegram" and hasattr(c, "connect"):
+                    try:
+                        await asyncio.wait_for(c.connect(), timeout=6)
+                    except Exception:
+                        pass
+            try:
+                boost_sqlite_session(c, _active_paths()[0])
+            except Exception:
+                pass
             st["last_net_ok"] = time.monotonic()
             if await c.is_user_authorized():
-                await get_my_ids(c)
-                await start_bg(c)
+                st["client"] = c
+                try:
+                    await asyncio.wait_for(get_my_ids(c), timeout=8)
+                except Exception:
+                    pass
+                try:
+                    await start_bg(c)
+                except Exception:
+                    pass
                 show_dashboard()
                 return
-        except Exception:
-            if plat == "telegram" and not _V3X_TG_OK:
-                show_phone(f"خطا در ماژول تلگرام: {_V3X_TG_ERR}")
+        except Exception as _tg_enter_err:
+            if plat == "telegram":
+                err_txt = _V3X_TG_ERR if not _V3X_TG_OK and _V3X_TG_ERR else str(_tg_enter_err)
+                show_phone(f"وضعیت تلگرام: {err_txt or 'شماره را وارد کنید'}")
                 return
         show_phone()
 
@@ -3364,7 +3431,7 @@ async def main(page: ft.Page):
 
             ri = ft.TextField(label="تعداد دور", value=st["multi_rounds"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             rti = ft.TextField(label="کانال همزمان", value=st["multi_rate"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_cfg)
-            di = ft.TextField(label="تاخیر (0=فوری)", value=st["multi_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
+            di = ft.TextField(label="تاخیر (0=فوری, keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT)", value=st["multi_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             stat, icol = ft.Text(st["multi_status"], size=12, color="#10B981" if st["multi_running"] else TEXT_MUTED), ft.Column(spacing=5)
 
             async def _del(e, i: int):
@@ -3470,7 +3537,7 @@ async def main(page: ft.Page):
             def _cfg(e): st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0"})
             ci = ft.TextField(label="تعداد کل", value=st["turbo_count"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             tri = ft.TextField(label="کانال همزمان", value=st["turbo_rate"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_cfg)
-            di = ft.TextField(label="تاخیر (0=فوری)", value=st["turbo_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
+            di = ft.TextField(label="تاخیر (0=فوری, keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT)", value=st["turbo_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             stat = ft.Text(st["turbo_status"], size=12, color="#10B981" if st["turbo_running"] else TEXT_MUTED)
             _ts_last_ui = [0.0]
             def set_ts(t: str, col: str = "#10B981"):
