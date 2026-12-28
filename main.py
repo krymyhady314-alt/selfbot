@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.2", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -1472,6 +1472,12 @@ def parse_ver(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in nums) if nums else (0,)
 
 def get_device_id() -> str:
+    try:
+        if os.path.exists(DEV_FILE):
+            cached = open(DEV_FILE, "r", encoding="utf-8").read().strip()
+            if cached.startswith("V3X-") and len(cached) >= 12:
+                return cached
+    except Exception: pass
     parts = [platform.system(), platform.machine(), platform.node()]
     for p in ("ro.product.brand", "ro.product.model", "ro.product.device", "ro.build.id"):
         try:
@@ -2187,6 +2193,8 @@ async def main(page: ft.Page):
                 if w:
                     slp = min(max(1, int(w)), 20)
                     st["_last_send_err"] = f"محدودیت سرور (FloodWait {slp}ث)"
+                    st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
+                    st["_pause_sec"] = st.get("_pause_sec", 0) + slp
                     if flood_box is not None: flood_box[0] = slp
                     end_w = time.monotonic() + slp
                     while time.monotonic() < end_w and (st.get("turbo_running") or st.get("multi_running")):
@@ -2195,9 +2203,11 @@ async def main(page: ft.Page):
                     continue
                 if isinstance(ex, (asyncio.TimeoutError, TimeoutError)):
                     st["_last_send_err"] = "تایم‌اوت پاسخ سرور"
+                    st["_timeout_cnt"] = st.get("_timeout_cnt", 0) + 1
                     await asyncio.sleep(0.02)
                     continue
                 st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
+                st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
                 if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "socket", "eof")):
                     await ensure_online(cli, False)
                     cli = get_client()
@@ -3517,7 +3527,10 @@ async def main(page: ft.Page):
                     was_running = st["multi_running"]
                     st["multi_running"] = False
                     tk.cancel()
-                    set_ms(f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}", "#10B981" if was_running else "#F59E0B")
+                    _diag = ""
+                    if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
+                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}"
+                    set_ms((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ms(f"❌ خطا: {ex}", RED_NEON)
                 finally:
@@ -3525,7 +3538,7 @@ async def main(page: ft.Page):
 
             async def _tog(e):
                 if st["multi_running"]: st["multi_running"] = False; set_ms("⏳ در حال توقف فوری...", "#F59E0B"); return
-                st.update({"multi_rounds": ri.value or "10", "multi_rate": rti.value or "10", "multi_delay": di.value or "0", "multi_running": True})
+                st.update({"multi_rounds": ri.value or "10", "multi_rate": rti.value or "10", "multi_delay": di.value or "0", "multi_running": True, "_pause_cnt": 0, "_pause_sec": 0, "_timeout_cnt": 0, "_other_err_cnt": 0, "_last_send_err": ""})
                 ml.value, mb.bgcolor = "⛔ توقف ارسال", RED_DARK; up_ctrl(mb); asyncio.create_task(run_m())
             async def _add(e):
                 v = (ni.value or "").strip()
@@ -3608,7 +3621,10 @@ async def main(page: ft.Page):
                     was_running = st["turbo_running"]
                     st["turbo_running"] = False
                     tk.cancel()
-                    set_ts(f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}", "#10B981" if was_running else "#F59E0B")
+                    _diag = ""
+                    if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
+                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}"
+                    set_ts((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ts(f"❌ خطا: {ex}", RED_NEON)
                 finally:
@@ -3617,7 +3633,7 @@ async def main(page: ft.Page):
             async def _tog(e):
                 if st["turbo_running"]: st["turbo_running"] = False; set_ts("⏳ در حال توقف فوری...", "#F59E0B"); return
                 if not (tb.value or "").strip() or not (mi.value or "").strip(): return
-                st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0", "turbo_running": True})
+                st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0", "turbo_running": True, "_pause_cnt": 0, "_pause_sec": 0, "_timeout_cnt": 0, "_other_err_cnt": 0, "_last_send_err": ""})
                 tl.value, tbtn.bgcolor = "⛔ توقف توربو", RED_DARK; up_ctrl(tbtn); asyncio.create_task(run_t())
 
             tbtn, tl = make_btn("⛔ توقف توربو" if st["turbo_running"] else "🚀 شروع توربو", _tog, bgcolor=RED_DARK if st["turbo_running"] else RED_PRIMARY, height=44)
