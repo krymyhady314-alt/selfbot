@@ -1357,11 +1357,7 @@ class _V3X_950_SmartForwardProxy:
                             if frec and frec.get("entity") is not None:
                                 call_kwargs["from_peer"] = frec["entity"]
 
-                    _V3X_950_BURST_CNT += 1
-                    if _V3X_950_BURST_CNT % 25 == 0:
-                        await _v3x_950_aio.sleep(5.0)
-                    else:
-                        await _v3x_950_aio.sleep(0.75)
+                    # No artificial burst pause — only real server FloodWait triggers backoff.
 
                     last_exc = None
                     for t_cand in uniq_targets:
@@ -1541,7 +1537,8 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str
     if not ck: return "ERROR", "لطفاً کلید لایسنس را وارد کنید.", "", WEBSITE_URL, "pro"
     payload = {"action": "verify", "source": "app", "key": ck, "license": ck, "hwid": did, "device_id": did, "app_version": APP_VERSION}
     base, err = LICENSE_URL.rstrip("/"), "عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as http:
+    _timeout = httpx.Timeout(connect=3.5, read=5.0, write=3.5, pool=3.5)
+    async with httpx.AsyncClient(timeout=_timeout, follow_redirects=True) as http:
         for mode, url in (("POST", f"{base}/api/verify"), ("POST", f"{base}/verify"), ("GET", f"{base}/verify"), ("GET", base), ("POST", base)):
             try:
                 r = await (http.post(url, params=payload, json=payload) if mode == "POST" else http.get(url, params=payload))
@@ -1557,7 +1554,11 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str
                     return "OK", str(d.get("message") or d.get("msg") or "لایسنس تایید شد ✅"), ck, upd, plan
                 msg = d.get("message") or d.get("error") or d.get("reason") or d.get("msg")
                 if msg: return "ERROR", str(msg), ck, upd, "pro"
-            except Exception as e: err = f"خطا در ارتباط با سرور: {e}"
+            except (httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout) as e:
+                err = f"عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
+                break
+            except Exception as e:
+                err = f"خطا در ارتباط با سرور: {e}"
     return "ERROR", err, ck, WEBSITE_URL, "pro"
 
 def create_splus_client(sess_path: str = SESSION_PATH):
@@ -1755,13 +1756,13 @@ async def main(page: ft.Page):
     now_t = datetime.datetime.now(TEHRAN_TZ)
 
     # === V3X_TG_PACER_HELPER ===
-async def _v3x_tg_pace(client_obj=None):
-    target_cli = client_obj if client_obj is not None else st.get("client")
-    is_tg = (st.get("platform") == "telegram") or bool(getattr(target_cli, "_is_telegram", False))
-    if is_tg:
-        await asyncio.sleep(0.2)
+    async def _v3x_tg_pace(client_obj=None):
+        target_cli = client_obj if client_obj is not None else st.get("client")
+        is_tg = (st.get("platform") == "telegram") or bool(getattr(target_cli, "_is_telegram", False))
+        if is_tg:
+            await asyncio.sleep(0.2)
 
-def _active_paths():
+    def _active_paths():
         if st.get("platform") == "telegram":
             return TG_SESSION_PATH, TG_SAVED_MSGS_FILE, TG_CLOCK_CFG_FILE, TG_CHAN_SCHED_FILE, TG_GRP_BOT_FILE
         return SESSION_PATH, SAVED_MSGS_FILE, CLOCK_CFG_FILE, CHAN_SCHED_FILE, GRP_BOT_FILE
@@ -2168,16 +2169,13 @@ def _active_paths():
         exact_text = (text or "").strip()
         if not exact_text: return False
 
-        burst_n = st.get("_burst_counter", 0) + 1
-        st["_burst_counter"] = burst_n
-        if burst_n % 35 == 0:
-            await asyncio.sleep(0.04)
-
         eff_rep = random.choice(rpool) if (rep is None and rpool and random.random() < 0.5) else rep
-        for att in range(1, 4):
+        for att in range(1, 3):
+            if not (st.get("turbo_running") or st.get("multi_running")):
+                return False
             try:
                 if not cli.is_connected():
-                    await ensure_online(cli, True)
+                    await ensure_online(cli, False)
                     cli = get_client()
                     sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
                     peer = await resolve_peer(cli, raw_t)
@@ -2190,16 +2188,22 @@ def _active_paths():
                 if w:
                     slp = min(int(w) + 1, 20)
                     if flood_box is not None: flood_box[0] = slp
-                    await asyncio.sleep(slp)
+                    end_w = time.monotonic() + slp
+                    while time.monotonic() < end_w and (st.get("turbo_running") or st.get("multi_running")):
+                        await asyncio.sleep(min(0.25, max(0.0, end_w - time.monotonic())))
                     if flood_box is not None: flood_box[0] = 0
                     continue
-                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "timeout", "socket", "eof")):
-                    await ensure_online(cli, True)
+                if isinstance(ex, (asyncio.TimeoutError, TimeoutError)):
+                    await asyncio.sleep(0.05)
+                    continue
+                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "socket", "eof")):
+                    await ensure_online(cli, False)
                     cli = get_client()
                     sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-                st["entity_cache"].pop((raw_t or "").strip(), None)
-                peer = await resolve_peer(cli, raw_t)
-                await asyncio.sleep(0.15 * att)
+                elif any(k in err_low for k in ("peer", "entity", "invalid", "not found")):
+                    st["entity_cache"].pop((raw_t or "").strip(), None)
+                    peer = await resolve_peer(cli, raw_t)
+                await asyncio.sleep(0.08 * att)
         return False
 
     _v3x_reconn_lock = asyncio.Lock()
@@ -2243,13 +2247,13 @@ def _active_paths():
         _V3X_GOD_STATE["sending_active"] = True
         _v3x_wake_rx_now()
         try:
-            for _try_i in range(5):
+            for _try_i in range(3):
                 try:
                     await _ensure_fast_conn(get_client())
-                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=5.0)
+                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=8.0)
                 except Exception as _send_ex:
                     err_s = str(_send_ex).lower()
-                    if "flood" in err_s or "wait" in err_s or _try_i == 4:
+                    if isinstance(_send_ex, (asyncio.TimeoutError, TimeoutError)) or "flood" in err_s or "wait" in err_s or _try_i == 2:
                         raise
                     try:
                         await _ensure_fast_conn(get_client())
@@ -2858,7 +2862,9 @@ def _active_paths():
                 pass
 
     def _build_dashboard_inner():
-        asyncio.create_task(_v3x_socket_guardian_2s())
+        if not st.get("_guardian_started"):
+            st["_guardian_started"] = True
+            asyncio.create_task(_v3x_socket_guardian_2s())
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
@@ -3432,7 +3438,7 @@ def _active_paths():
 
             ri = ft.TextField(label="تعداد دور", value=st["multi_rounds"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             rti = ft.TextField(label="کانال همزمان", value=st["multi_rate"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_cfg)
-            di = ft.TextField(label="تاخیر (0=فوری, keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT)", value=st["multi_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
+            di = ft.TextField(label="تاخیر (0=فوری)", value=st["multi_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             stat, icol = ft.Text(st["multi_status"], size=12, color="#10B981" if st["multi_running"] else TEXT_MUTED), ft.Column(spacing=5)
 
             async def _del(e, i: int):
@@ -3479,7 +3485,7 @@ def _active_paths():
                             await asyncio.sleep(0.55)
                             if not st["multi_running"]: break
                             if flood_box[0] > 0:
-                                set_ms(f"⚡ مکث ضدلیمت تلگرام (0.2ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ms(f"⏳ محدودیت موقت سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
                                 set_ms(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
@@ -3539,7 +3545,7 @@ def _active_paths():
             def _cfg(e): st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0"})
             ci = ft.TextField(label="تعداد کل", value=st["turbo_count"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             tri = ft.TextField(label="کانال همزمان", value=st["turbo_rate"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_ACTIVE, expand=True, on_change=_cfg)
-            di = ft.TextField(label="تاخیر (0=فوری, keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT)", value=st["turbo_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
+            di = ft.TextField(label="تاخیر (0=فوری)", value=st["turbo_delay"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
             stat = ft.Text(st["turbo_status"], size=12, color="#10B981" if st["turbo_running"] else TEXT_MUTED)
             _ts_last_ui = [0.0]
             def set_ts(t: str, col: str = "#10B981"):
@@ -3572,7 +3578,7 @@ def _active_paths():
                             await asyncio.sleep(0.55)
                             if not st["turbo_running"]: break
                             if flood_box[0] > 0:
-                                set_ts(f"⚡ مکث ضدلیمت تلگرام (0.2ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ts(f"⏳ محدودیت موقت سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
                                 set_ts(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
@@ -4908,53 +4914,45 @@ def _active_paths():
     saved_data = load_json(LIC_FILE, {})
     saved = str(saved_data.get("key", "")).strip()
     if saved:
+        page.controls.clear()
+        page.add(ft.Container(bgcolor=BG_CARD, padding=20, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text("⏳ در حال بررسی لایسنس و ورود سریع...", size=13, color=TEXT_MUTED)])))
+        safe_up()
         s, m, _, u, plan = await check_license(saved, did)
         if s == "OUTDATED": show_update(m, u); return
         if s == "OK":
             st["plan"] = plan
             save_json(LIC_FILE, {"key": saved, "plan": plan})
             await after_lic(); return
-        try: os.remove(LIC_FILE)
-        except Exception: pass
+        if "اینترنت" not in m and "اتصال" not in m:
+            try: os.remove(LIC_FILE)
+            except Exception: pass
         show_license(m); return
     show_license()
 
 
 # === V3X_OTA_HOT_UPDATE_BEGIN ===
 def _v3x_run_ota_if_available():
+    """بررسی غیرمسدودکننده OTA در پس‌زمینه (بدون توقف یا هنگ در باز شدن برنامه)"""
     try:
         if os.environ.get("V3X_OTA_ACTIVE") == "1":
             return
-        import ssl as _ota_ssl
-        ctx = _ota_ssl._create_unverified_context()
-        cache_p = os.path.join(STORAGE_DIR, "v3x_ota_cached.py")
-        ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
-        remote_src = ""
-        try:
-            req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.6.0"})
-            with urllib.request.urlopen(req, timeout=10.0, context=ctx) as resp:
-                if resp.status == 200:
-                    txt = resp.read().decode("utf-8", errors="ignore")
-                    if "# V3X_OTA_ENABLE" in txt and len(txt.strip()) > 120:
-                        remote_src = txt
-                        try:
+        import threading as _ota_thr
+        def _bg_fetch():
+            try:
+                import ssl as _ota_ssl
+                ctx = _ota_ssl._create_unverified_context()
+                cache_p = os.path.join(STORAGE_DIR, "v3x_ota_cached.py")
+                ota_url = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/ota_patch.py"
+                req = urllib.request.Request(ota_url, headers={"User-Agent": "V3X-OTA/9.6.0"})
+                with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
+                    if resp.status == 200:
+                        txt = resp.read().decode("utf-8", errors="ignore")
+                        if "# V3X_OTA_ENABLE" in txt and len(txt.strip()) > 120:
+                            compile(txt, "ota_patch.py", "exec")
                             open(cache_p, "w", encoding="utf-8").write(txt)
-                        except Exception:
-                            pass
-        except Exception:
-            if os.path.exists(cache_p):
-                try:
-                    remote_src = open(cache_p, "r", encoding="utf-8").read()
-                except Exception:
-                    pass
-
-        if "# V3X_OTA_ENABLE" in remote_src and len(remote_src.strip()) > 120:
-            os.environ["V3X_OTA_ACTIVE"] = "1"
-            ns = {"__name__": "__main__", "__file__": __file__}
-            exec(compile(remote_src, "ota_patch.py", "exec"), ns)
-            raise SystemExit(0)
-    except SystemExit:
-        raise
+            except Exception:
+                pass
+        _ota_thr.Thread(target=_bg_fetch, daemon=True).start()
     except Exception:
         pass
 
