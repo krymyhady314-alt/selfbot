@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.0", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.1", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -2186,16 +2186,19 @@ async def main(page: ft.Page):
                 err_low = str(ex).lower()
                 w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_low)) else None)
                 if w:
-                    slp = min(int(w) + 1, 20)
+                    slp = min(max(1, int(w)), 20)
+                    st["_last_send_err"] = f"محدودیت سرور (FloodWait {slp}ث)"
                     if flood_box is not None: flood_box[0] = slp
                     end_w = time.monotonic() + slp
                     while time.monotonic() < end_w and (st.get("turbo_running") or st.get("multi_running")):
-                        await asyncio.sleep(min(0.25, max(0.0, end_w - time.monotonic())))
+                        await asyncio.sleep(min(0.2, max(0.0, end_w - time.monotonic())))
                     if flood_box is not None: flood_box[0] = 0
                     continue
                 if isinstance(ex, (asyncio.TimeoutError, TimeoutError)):
-                    await asyncio.sleep(0.05)
+                    st["_last_send_err"] = "تایم‌اوت پاسخ سرور"
+                    await asyncio.sleep(0.02)
                     continue
+                st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
                 if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "socket", "eof")):
                     await ensure_online(cli, False)
                     cli = get_client()
@@ -3485,13 +3488,14 @@ async def main(page: ft.Page):
                             await asyncio.sleep(0.55)
                             if not st["multi_running"]: break
                             if flood_box[0] > 0:
-                                set_ms(f"⏳ محدودیت موقت سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ms(f"⏳ {st.get('_last_send_err') or f'محدودیت سرور ({flood_box[0]}ث)'} | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
-                                set_ms(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
+                                fail_txt = f" | خطا: {box['fail']}" if box["fail"] else ""
+                                set_ms(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        if use_al and dly == 0: await asyncio.sleep(wid * 0.03)
+                        if use_al and dly == 0: await asyncio.sleep(wid * 0.02)
                         while st["multi_running"]:
                             i = box["idx"]
                             if i >= total: break
@@ -3506,7 +3510,7 @@ async def main(page: ft.Page):
                             if dly > 0 and box["idx"] < total and st["multi_running"]:
                                 await asyncio.sleep(dly)
                             else:
-                                await asyncio.sleep(0.005)
+                                await asyncio.sleep(0)
 
                     tk = asyncio.create_task(_ui_ticker())
                     workers_cnt = min(rate, total) if use_al else min(4, total)
@@ -3578,13 +3582,14 @@ async def main(page: ft.Page):
                             await asyncio.sleep(0.55)
                             if not st["turbo_running"]: break
                             if flood_box[0] > 0:
-                                set_ts(f"⏳ محدودیت موقت سرور ({flood_box[0]}ث) | ارسال شده: {box['done']}/{total}", "#F59E0B")
+                                set_ts(f"⏳ {st.get('_last_send_err') or f'محدودیت سرور ({flood_box[0]}ث)'} | ارسال شده: {box['done']}/{total}", "#F59E0B")
                             else:
                                 rps = box["done"] / max(0.1, time.monotonic() - t0)
-                                set_ts(f"⚡ روان و فعال: {box['done']}/{total} | سرعت: {rps:.1f}/ث", "#10B981")
+                                fail_txt = f" | خطا: {box['fail']}" if box["fail"] else ""
+                                set_ts(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        if use_al and dly == 0: await asyncio.sleep(wid * 0.03)
+                        if use_al and dly == 0: await asyncio.sleep(wid * 0.02)
                         while st["turbo_running"]:
                             i = box["idx"]
                             if i >= total: break
@@ -3596,7 +3601,7 @@ async def main(page: ft.Page):
                             if dly > 0 and box["idx"] < total and st["turbo_running"]:
                                 await asyncio.sleep(dly)
                             else:
-                                await asyncio.sleep(0.005)
+                                await asyncio.sleep(0)
 
                     tk = asyncio.create_task(_ui_ticker())
                     workers_cnt = min(rate, total) if use_al else min(4, total)
@@ -4914,6 +4919,27 @@ async def main(page: ft.Page):
     saved_data = load_json(LIC_FILE, {})
     saved = str(saved_data.get("key", "")).strip()
     if saved:
+        cached_plan = str(saved_data.get("plan") or "").strip().lower()
+        if cached_plan in ("pro", "ultra"):
+            st["plan"] = cached_plan
+            await after_lic()
+            async def _bg_verify_license():
+                try:
+                    s, m, _, u, plan = await check_license(saved, did)
+                    if s == "OUTDATED":
+                        show_update(m, u)
+                    elif s == "OK":
+                        if plan != st.get("plan"):
+                            st["plan"] = plan
+                        save_json(LIC_FILE, {"key": saved, "plan": plan})
+                    elif s == "ERROR" and "اینترنت" not in m and "اتصال" not in m:
+                        try: os.remove(LIC_FILE)
+                        except Exception: pass
+                        show_license(m)
+                except Exception:
+                    pass
+            asyncio.create_task(_bg_verify_license())
+            return
         page.controls.clear()
         page.add(ft.Container(bgcolor=BG_CARD, padding=20, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[ft.Text("V3X SELFBOT", size=22, weight=ft.FontWeight.BOLD, color=RED_NEON), ft.Text("⏳ در حال بررسی لایسنس و ورود سریع...", size=13, color=TEXT_MUTED)])))
         safe_up()
