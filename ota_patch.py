@@ -1,6 +1,6 @@
 # V3X_OTA_ENABLE
 import asyncio, datetime, hashlib, importlib, inspect, json, os, pkgutil, platform, random, re, sqlite3, subprocess, tempfile, time, urllib.request
-import flet as ft, httpx
+import flet as ft
 
 for _cls, _attrs in (
     ("Padding", {"only": lambda left=0, top=0, right=0, bottom=0: ft.Padding(left=left, top=top, right=right, bottom=bottom), "all": lambda v: ft.Padding(left=v, top=v, right=v, bottom=v), "symmetric": lambda vertical=0, horizontal=0: ft.Padding(left=horizontal, top=vertical, right=horizontal, bottom=vertical)}),
@@ -19,7 +19,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.4", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.5", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -53,49 +53,13 @@ def boost_sqlite_session(client=None, base_path: str = SESSION_PATH):
                 con.execute("PRAGMA journal_mode=WAL;"); con.execute("PRAGMA synchronous=OFF;"); con.close()
             except Exception: pass
 
-import asyncio
-import os
-import re
-import time
-import random
-from splusthon import SoroushClient, events, utils
-from splusthon.tl.types import ChannelParticipantsAdmins, MessageEntityMentionName, InputMessageEntityMentionName, InputUser, ChannelParticipantAdmin, ChannelParticipantCreator, ChatParticipantAdmin, ChatParticipantCreator
-from splusthon.tl.functions.users import GetFullUserRequest
-from splusthon.tl.functions.channels import GetParticipantRequest
-from splusthon.tl.functions.messages import UpdatePinnedMessageRequest, GetFullChatRequest, DeleteHistoryRequest
-import hashlib
-import math
-from splusthon.tl.functions.upload import SaveFilePartRequest
-from splusthon.tl.functions.help import GetConfigRequest
-from splusthon.tl.functions.messages import SendMediaRequest
-from splusthon.tl.types import InputFile, InputMediaUploadedDocument, DocumentAttributeAudio
-from splusthon.network import MTProtoSender
-
-
-
+# نکته: کتابخانه سنگین splusthon عمداً در بالای فایل import نمی‌شود تا پنجره برنامه
+# در کسری از ثانیه باز شود؛ این کتابخانه در پس‌زمینه prefetch و هنگام ساخت کلاینت lazy import می‌شود.
 
 # === V3X_DIRECT_UPLOAD_BEGIN ===
 import ssl as _v3x_ssl, shutil as _v3x_shutil
-import asyncio
-import os
-import re
-import time
-import random
-import json
-from splusthon import SoroushClient, events, utils
-from splusthon.tl.types import ChannelParticipantsAdmins, MessageEntityMentionName, InputMessageEntityMentionName, InputUser, ChannelParticipantAdmin, ChannelParticipantCreator, ChatParticipantAdmin, ChatParticipantCreator
-from splusthon.tl.functions.users import GetFullUserRequest
-from splusthon.tl.functions.channels import GetParticipantRequest
-from splusthon.tl.functions.messages import UpdatePinnedMessageRequest, GetFullChatRequest, DeleteHistoryRequest
-import urllib.request
-import urllib.parse
-import hashlib
 import math
-from splusthon.tl.functions.upload import SaveFilePartRequest
-from splusthon.tl.functions.help import GetConfigRequest
-from splusthon.tl.functions.messages import SendMediaRequest
-from splusthon.tl.types import InputFile, InputMediaUploadedDocument, DocumentAttributeAudio
-from splusthon.network import MTProtoSender
+import urllib.parse
 
 _SPLUS_FILE_DCS = None
 
@@ -103,6 +67,7 @@ async def _get_soroush_file_dcs(client):
     global _SPLUS_FILE_DCS
     if _SPLUS_FILE_DCS is not None:
         return _SPLUS_FILE_DCS
+    from splusthon.tl.functions.help import GetConfigRequest
     dcs = []
     try:
         cfg = await client(GetConfigRequest())
@@ -119,6 +84,9 @@ async def _get_soroush_file_dcs(client):
     return dcs
 
 async def _upload_to_file_server(client, file_path):
+    from splusthon.tl.functions.upload import SaveFilePartRequest
+    from splusthon.tl.types import InputFile
+    from splusthon.network import MTProtoSender
     file_size = os.path.getsize(file_path)
     part_size = 512 * 1024
     total_parts = math.ceil(file_size / part_size)
@@ -199,36 +167,71 @@ async def _v3x_direct_upload(cli, file_path: str):
 LOCKED_TG_BOT_TOKEN = "9210601764:AAGPFdU3ry3F6SBbYjeLTNRKY2SXqkRjdas"
 
 # === V3X_UNIFIED_TG_SPLUS_BRIDGE_BEGIN ===
-try:
-    from telethon import TelegramClient as _V3XTgClient
-    from telethon.errors import SessionPasswordNeededError as _V3XTg2FAError
-    from telethon.tl.functions.account import UpdateProfileRequest as _TgUpdateProfileReq
-    from telethon.tl.functions.users import GetFullUserRequest as _TgGetFullUserReq
-    from telethon.tl.functions.channels import (
-        GetParticipantsRequest as _TgGetParticipantsReq,
-        GetFullChannelRequest as _TgGetFullChannelReq,
-        EditAdminRequest as _TgEditAdminReq,
-        InviteToChannelRequest as _TgInviteToChannelReq,
-    )
-    from telethon.tl.functions.messages import (
-        GetFullChatRequest as _TgGetFullChatReq,
-        ExportChatInviteRequest as _TgExportChatInviteReq,
-        DeleteHistoryRequest as _TgDeleteHistoryReq,
-        UpdatePinnedMessageRequest as _TgUpdatePinnedMessageReq,
-        AddChatUserRequest as _TgAddChatUserReq,
-    )
-    from telethon.tl.types import (
-        ChannelParticipantsAdmins as _TgChannelParticipantsAdmins,
-        ChannelParticipantsRecent as _TgChannelParticipantsRecent,
-        ChatAdminRights as _TgChatAdminRights,
-    )
-    _V3X_TG_OK = True
-    _V3X_TG_ERR = ""
-except Exception as _v3x_tg_e:
-    _V3XTgClient = None
-    _V3XTg2FAError = Exception
-    _V3X_TG_OK = False
-    _V3X_TG_ERR = str(_v3x_tg_e)
+# کتابخانه تلگرام نیز تنبل بارگذاری می‌شود تا زمان استارتاپ برنامه افزایش پیدا نکند.
+_V3XTgClient = None
+_V3XTg2FAError = Exception
+_TgUpdateProfileReq = None
+_TgGetFullUserReq = None
+_TgGetParticipantsReq = None
+_TgGetFullChannelReq = None
+_TgEditAdminReq = None
+_TgInviteToChannelReq = None
+_TgGetFullChatReq = None
+_TgExportChatInviteReq = None
+_TgDeleteHistoryReq = None
+_TgUpdatePinnedMessageReq = None
+_TgAddChatUserReq = None
+_TgChannelParticipantsAdmins = None
+_TgChannelParticipantsRecent = None
+_TgChatAdminRights = None
+_V3X_TG_OK = None
+_V3X_TG_ERR = ""
+
+
+def _v3x_load_telegram():
+    global _V3XTgClient, _V3XTg2FAError, _TgUpdateProfileReq, _TgGetFullUserReq
+    global _TgGetParticipantsReq, _TgGetFullChannelReq, _TgEditAdminReq, _TgInviteToChannelReq
+    global _TgGetFullChatReq, _TgExportChatInviteReq, _TgDeleteHistoryReq, _TgUpdatePinnedMessageReq
+    global _TgAddChatUserReq, _TgChannelParticipantsAdmins, _TgChannelParticipantsRecent
+    global _TgChatAdminRights, _V3X_TG_OK, _V3X_TG_ERR
+    if _V3X_TG_OK is not None:
+        return _V3X_TG_OK
+    try:
+        from telethon import TelegramClient as _c
+        from telethon.errors import SessionPasswordNeededError as _e2fa
+        from telethon.tl.functions.account import UpdateProfileRequest as _upd
+        from telethon.tl.functions.users import GetFullUserRequest as _gfu
+        from telethon.tl.functions.channels import (
+            GetParticipantsRequest as _gp,
+            GetFullChannelRequest as _gfc,
+            EditAdminRequest as _ea,
+            InviteToChannelRequest as _itc,
+        )
+        from telethon.tl.functions.messages import (
+            GetFullChatRequest as _gfch,
+            ExportChatInviteRequest as _eci,
+            DeleteHistoryRequest as _dh,
+            UpdatePinnedMessageRequest as _upm,
+            AddChatUserRequest as _acu,
+        )
+        from telethon.tl.types import (
+            ChannelParticipantsAdmins as _cpa,
+            ChannelParticipantsRecent as _cpr,
+            ChatAdminRights as _car,
+        )
+        _V3XTgClient, _V3XTg2FAError = _c, _e2fa
+        _TgUpdateProfileReq, _TgGetFullUserReq = _upd, _gfu
+        _TgGetParticipantsReq, _TgGetFullChannelReq = _gp, _gfc
+        _TgEditAdminReq, _TgInviteToChannelReq = _ea, _itc
+        _TgGetFullChatReq, _TgExportChatInviteReq = _gfch, _eci
+        _TgDeleteHistoryReq, _TgUpdatePinnedMessageReq = _dh, _upm
+        _TgAddChatUserReq = _acu
+        _TgChannelParticipantsAdmins, _TgChannelParticipantsRecent = _cpa, _cpr
+        _TgChatAdminRights = _car
+        _V3X_TG_OK, _V3X_TG_ERR = True, ""
+    except Exception as _v3x_tg_e:
+        _V3X_TG_OK, _V3X_TG_ERR = False, str(_v3x_tg_e)
+    return _V3X_TG_OK
 
 TG_API_ID = 2040
 TG_API_HASH = "b18441a1ff607e10a989891a5462e627"
@@ -242,10 +245,19 @@ TG_GRP_BOT_FILE = os.path.join(STORAGE_DIR, "v3x_tg_grp_bot.json")
 class _V3XTelegramCompatClient:
     """لایه سازگار ۱۰۰٪ با SoroushClient تا کل UI، سرعت و امکانات برنامه روی تلگرام عیناً اجرا شود"""
     def __init__(self, sess_path: str):
+        _v3x_load_telegram()
         if not _V3X_TG_OK or _V3XTgClient is None:
             raise RuntimeError(f"کتابخانه تلگرام آماده نیست: {_V3X_TG_ERR}")
         self._cli = _V3XTgClient(sess_path, TG_API_ID, TG_API_HASH)
         self._is_telegram = True
+        # همان قواعد splusthon: بدون خواب/retry پنهان تا مدیریت FloodWait و
+        # تلاش مجدد فقط در pipeline متمرکز باشد و خطای آخر سرور نوع اصلی خود را حفظ کند.
+        for _tg_attr, _tg_val in (("flood_sleep_threshold", 0), ("_request_retries", 0), ("_raise_last_call_error", True)):
+            try:
+                if hasattr(self._cli, _tg_attr):
+                    setattr(self._cli, _tg_attr, _tg_val)
+            except Exception:
+                pass
 
     def is_connected(self):
         return self._cli.is_connected()
@@ -418,8 +430,6 @@ class _V3XTelegramCompatClient:
 
 # === V3X_GODMODE_ENGINE_BEGIN ===
 import gc as _v3x_gc
-import gzip as _v3x_gzip
-import importlib as _v3x_imp
 import socket as _v3x_socket
 import types as _v3x_types
 import unicodedata as _v3x_ud
@@ -479,7 +489,10 @@ def _v3x_clean_preview_text(raw_t: str, max_len: int = 42) -> str:
 
 def _v3x_maybe_gc(force: bool = False):
     now = time.monotonic()
-    if force or (now - _V3X_GOD_STATE["last_gc"] >= 5.0):
+    # جمع‌آوری زباله در حین ارسال گروهی انجام نمی‌شود تا توقف کوتاه در UI/شبکه ایجاد نکند
+    if not force and (_V3X_GOD_STATE.get("sending_active") or _V3X_GOD_STATE.get("flood_mode")):
+        return
+    if force or (now - _V3X_GOD_STATE["last_gc"] >= 20.0):
         _V3X_GOD_STATE["last_gc"] = now
         try:
             _v3x_gc.collect(0)
@@ -515,240 +528,51 @@ def _v3x_enable_tcp_keepalive(sender_obj):
         pass
 
 def _v3x_patch_wire_exact_skip():
-    """پرش مستقیم روی بایت‌های پیام حریف بدون خواندن در رم (Zero-Copy Cursor Jump)"""
-    for base_pkg in ("splusthon", "telethon"):
-        try:
-            core_mod = _v3x_imp.import_module(f"{base_pkg}.tl.core")
-            mc_cls = getattr(core_mod, "MsgContainer", None)
-            if mc_cls is not None and not getattr(mc_cls, "_v3x_mc_v730", False):
-                orig_mc_reader = mc_cls.from_reader
-                try:
-                    tlm_mod = _v3x_imp.import_module(f"{base_pkg}.tl.tlmessage")
-                    tl_msg_cls = getattr(tlm_mod, "TLMessage", None)
-                except Exception:
-                    tl_msg_cls = None
-
-                @classmethod
-                def _zero_copy_skip_container(cls, reader, _orig=orig_mc_reader, _tlm=tl_msg_cls):
-                    if not (_V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False)):
-                        return _orig(reader)
-                    # During active sending, let MTProto parse containers natively so ACKs/RpcResults are never starved
-                    if _V3X_GOD_STATE.get("sending_active", False) or _V3X_GOD_STATE.get("allow_bulk", 0) > 0:
-                        return _orig(reader)
-                    start_pos = reader.tell_position()
-                    try:
-                        count = reader.read_int()
-                        kept = []
-                        dropped_here = 0
-
-                        for _ in range(count):
-                            msg_id = reader.read_long()
-                            seq_no = reader.read_int()
-                            msg_len = reader.read_int()
-                            if msg_len <= 0:
-                                continue
-                            item_start = reader.tell_position()
-                            if msg_len < 4:
-                                reader.set_position(item_start + msg_len)
-                                continue
-                            inner_cid = reader.read_int(signed=False)
-                            if (inner_cid in _V3X_SYSTEM_CIDS) or (inner_cid == _V3X_GZIP_CID):
-                                reader.set_position(item_start)
-                                obj = reader.tgread_object()
-                                reader.set_position(item_start + msg_len)
-                                if obj is not None:
-                                    if _tlm is not None:
-                                        kept.append(_tlm(msg_id, seq_no, obj))
-                                    else:
-                                        kept.append(_v3x_types.SimpleNamespace(msg_id=msg_id, seq_no=seq_no, obj=obj))
-                            else:
-                                # Skip spam payload bytes while keeping EVERY content-related ACK so the server window never stalls
-                                reader.set_position(item_start + msg_len)
-                                dropped_here += 1
-                                if seq_no % 2 == 1:
-                                    if _tlm is not None:
-                                        kept.append(_tlm(msg_id, seq_no, _V3X_NOOP_PACKET))
-                                    else:
-                                        kept.append(_v3x_types.SimpleNamespace(msg_id=msg_id, seq_no=seq_no, obj=_V3X_NOOP_PACKET))
-
-                        if dropped_here > 0:
-                            _V3X_GOD_STATE["dropped"] += dropped_here
-                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
-
-                        return cls(kept)
-                    except Exception:
-                        reader.set_position(start_pos)
-                        return _orig(reader)
-
-                mc_cls.from_reader = _zero_copy_skip_container
-                mc_cls._v3x_mc_v730 = True
-
-            gz_cls = getattr(core_mod, "GzipPacked", None)
-            if gz_cls is not None and not getattr(gz_cls, "_v3x_gz_v730", False):
-                orig_gz_reader = gz_cls.from_reader
-
-                @classmethod
-                def _zero_ram_gz_reader(cls, reader, _orig=orig_gz_reader):
-                    if not (_V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False)):
-                        return _orig(reader)
-                    if _V3X_GOD_STATE.get("sending_active", False) or _V3X_GOD_STATE.get("allow_bulk", 0) > 0:
-                        return _orig(reader)
-                    start_pos = reader.tell_position()
-                    try:
-                        packed_bytes = reader.tgread_bytes()
-                        plen = len(packed_bytes)
-                        if False and plen > 2400:
-                            est = max(12, plen // 45)
-                            del packed_bytes
-                            _V3X_GOD_STATE["dropped"] += est
-                            _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
-                            return _V3X_NOOP_PACKET
-                        unpacked = _v3x_gzip.decompress(packed_bytes)
-                        del packed_bytes
-                        if len(unpacked) < 4:
-                            return _V3X_NOOP_PACKET
-                        inner_cid = int.from_bytes(unpacked[:4], "little", signed=False)
-                        if inner_cid in _V3X_SYSTEM_CIDS:
-                            sub_r = type(reader)(unpacked)
-                            return sub_r.tgread_object()
-                        est = max(10, len(unpacked) // 70)
-                        del unpacked
-                        _V3X_GOD_STATE["dropped"] += est
-                        _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
-                        return _V3X_NOOP_PACKET
-                    except Exception:
-                        reader.set_position(start_pos)
-                        return _orig(reader)
-
-                gz_cls.from_reader = _zero_ram_gz_reader
-                gz_cls._v3x_gz_v730 = True
-        except Exception:
-            pass
+    """غیرفعال شد: دستکاری سراسری MsgContainer/GzipPacked باعث گم‌شدن آپدیت‌ها،
+    ناهمگامی seqno و کندی رابط کاربری می‌شد. مسیر پیام‌ها اکنون کاملاً بومی و سالم است."""
+    return
 
 def _v3x_hook_connection_recv(sender_obj):
-    """ترمز هوشمند TCP هنگام اسپم + بیداری آنی (۰ میلی‌ثانیه) به محض شروع ارسال"""
+    """فقط TCP keepalive؛ هیچ تأخیر یا دستکاری در recv حلقه شبکه اعمال نمی‌شود."""
     if sender_obj is None:
         return
     _v3x_enable_tcp_keepalive(sender_obj)
-    conn = getattr(sender_obj, "_connection", None) or getattr(sender_obj, "connection", None)
-    if conn is None or getattr(conn, "_v3x_recv_v730", False):
-        return
-    orig_recv = getattr(conn, "recv", None)
-    if not callable(orig_recv):
-        return
-
-    async def _smart_backpressure_recv(*args, **kwargs):
-        if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-            now = time.monotonic()
-            p_cnt = len(getattr(sender_obj, "_pending_state", None) or {})
-            _V3X_GOD_STATE["pending_rpcs"] = p_cnt
-            is_idle = (p_cnt == 0) and (not _V3X_GOD_STATE.get("sending_active", False)) and (_V3X_GOD_STATE.get("allow_bulk", 0) <= 0)
-            if is_idle and now < _V3X_GOD_STATE.get("flood_until", 0.0):
-                ev = _V3X_GOD_STATE.get("_wake_ev")
-                if ev is None:
-                    ev = asyncio.Event()
-                    _V3X_GOD_STATE["_wake_ev"] = ev
-                ev.clear()
-                try:
-                    await asyncio.wait_for(ev.wait(), timeout=0.055)
-                except asyncio.TimeoutError:
-                    pass
-            elif now - _V3X_GOD_STATE["last_yield"] >= 0.005:
-                _V3X_GOD_STATE["last_yield"] = now
-                await asyncio.sleep(0)
-        return await orig_recv(*args, **kwargs)
-
-    conn.recv = _smart_backpressure_recv
-    conn._v3x_recv_v730 = True
+    return
 
 def _v3x_install_godmode_shield(cli):
+    # نسخه پایدار: تنها TCP keepalive نصب می‌شود؛ هیچ monkeypatch روی
+    # _process_message / _handle_update / process_entities / MsgContainer انجام نمی‌شود
+    # تا RPC ها، ACK ها و آپدیت‌ها بدون افت و بدون تأخیر پردازش شوند.
     if cli is None:
         return cli
-    _v3x_patch_wire_exact_skip()
     raw_cli = getattr(cli, "_cli", cli)
-    if getattr(raw_cli, "_v3x_god_hooked", False):
-        return cli
-    raw_cli._v3x_god_hooked = True
-
-    _aes_mod = None
-    _tl_msg_cls = None
-    for base_pkg in ("splusthon", "telethon"):
-        if _aes_mod is None:
-            try:
-                c_mod = _v3x_imp.import_module(f"{base_pkg}.crypto")
-                _aes_mod = getattr(c_mod, "AES", None)
-            except Exception:
-                pass
-        if _tl_msg_cls is None:
-            try:
-                t_mod = _v3x_imp.import_module(f"{base_pkg}.tl.tlmessage")
-                _tl_msg_cls = getattr(t_mod, "TLMessage", None)
-            except Exception:
-                pass
-
     sender = getattr(raw_cli, "_sender", None)
     if sender is not None:
-        _v3x_hook_connection_recv(sender)
-
-        # Bypass dead double-AES-IGE header decryption hook (every branch had drop_now=False)
-        # so incoming RpcResult/ACK packets are decrypted once at full native speed.
-
-        orig_proc = getattr(sender, "_process_message", None)
-        if callable(orig_proc):
-            def _guarded_process_message(message, *args, **kwargs):
-                if message is None or getattr(message, "obj", None) is None:
-                    return None
-                _v3x_hook_connection_recv(sender)
-                if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-                    uname = type(message.obj).__name__
-                    if (not _V3X_GOD_STATE.get("sending_active", False)) and uname.startswith("Update") and ("Sent" not in uname) and ("MessageID" not in uname):
-                        _V3X_GOD_STATE["dropped"] += 1
-                        _V3X_GOD_STATE["flood_until"] = time.monotonic() + 3.0
-                        message.obj = _V3X_NOOP_PACKET
-                    elif any(k in uname for k in ("Typing", "ReadHistory", "Draft", "UserStatus")):
-                        _V3X_GOD_STATE["dropped"] += 1
-                        message.obj = _V3X_NOOP_PACKET
-                return orig_proc(message, *args, **kwargs)
-            sender._process_message = _guarded_process_message
-
-    for m_name in ("_handle_update", "_process_update"):
-        orig_fn = getattr(raw_cli, m_name, None)
-        if callable(orig_fn):
-            def _make_upd_guard(fn):
-                def _guarded_update(update, *args, **kwargs):
-                    if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-                        _V3X_GOD_STATE["dropped"] += 1
-                        return None
-                    return fn(update, *args, **kwargs)
-                return _guarded_update
-            setattr(raw_cli, m_name, _make_upd_guard(orig_fn))
-
-    sess = getattr(raw_cli, "session", None)
-    if sess is not None:
-        orig_pe = getattr(sess, "process_entities", None)
-        if callable(orig_pe):
-            def _guarded_process_entities(tlo, *args, **kwargs):
-                if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False) and _V3X_GOD_STATE.get("allow_bulk", 0) <= 0:
-                    return None
-                return orig_pe(tlo, *args, **kwargs)
-            sess.process_entities = _guarded_process_entities
-
-        orig_su = getattr(sess, "set_update_state", None)
-        if callable(orig_su):
-            def _guarded_set_state(*args, **kwargs):
-                if _V3X_GOD_STATE.get("enabled", True) and _V3X_GOD_STATE.get("logged_in", False):
-                    return None
-                return orig_su(*args, **kwargs)
-            sess.set_update_state = _guarded_set_state
-
+        _v3x_enable_tcp_keepalive(sender)
+    elif getattr(raw_cli, "_connection", None) is not None:
+        _v3x_enable_tcp_keepalive(raw_cli)
     orig_conn_fn = getattr(raw_cli, "connect", None)
-    if callable(orig_conn_fn):
-        async def _guarded_connect(*args, **kwargs):
+    if callable(orig_conn_fn) and not getattr(raw_cli, "_v3x_ka_connect", False):
+        raw_cli._v3x_ka_connect = True
+        async def _ka_guarded_connect(*args, **kwargs):
+            try:
+                if not raw_cli.is_connected():
+                    for _h_attr in ("_updates_handle", "_keepalive_handle"):
+                        _h_t = getattr(raw_cli, _h_attr, None)
+                        if _h_t is not None and not _h_t.done():
+                            try: _h_t.cancel()
+                            except Exception: pass
+            except Exception:
+                pass
             res = await orig_conn_fn(*args, **kwargs)
-            _v3x_hook_connection_recv(getattr(raw_cli, "_sender", None))
+            try:
+                _sen = getattr(raw_cli, "_sender", None)
+                if _sen is not None:
+                    _v3x_enable_tcp_keepalive(_sen)
+            except Exception:
+                pass
             return res
-        raw_cli.connect = _guarded_connect
-
+        raw_cli.connect = _ka_guarded_connect
     return cli
 
 _V3X_AF_STATE = _V3X_GOD_STATE
@@ -821,60 +645,6 @@ async def _v3x_930_split_20_recent(orig_fn):
             break
 
     return pvs + groups + channels
-
-async def _v3x_950_bg_all_for_send(orig_fn, cli_obj):
-    """دریافت کل گپ‌های فعال و بایگانی در پس‌زمینه برای ارسال فوروارد خودکار بدون ایجاد لگ در صفحه"""
-    _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
-    out = []
-    seen = set()
-    try:
-        try:
-            base_items = await _v3x_930_aio.wait_for(orig_fn(350), timeout=15.0)
-            for d in base_items or []:
-                if isinstance(d, dict):
-                    did = d.get("id") or d.get("chat_id") or d.get("peer_id")
-                    key = str(did) if did is not None else str(d.get("title") or id(d))
-                    if key not in seen:
-                        seen.add(key)
-                        _v3x_940_register_entity(did, d.get("entity"), d.get("input_entity"), d.get("raw"))
-                        out.append(d)
-        except Exception:
-            pass
-
-        raw_c = getattr(cli_obj, "_cli", cli_obj) if cli_obj is not None else None
-        if raw_c is not None and hasattr(raw_c, "get_dialogs"):
-            try:
-                arch_res = await _v3x_930_aio.wait_for(raw_c.get_dialogs(limit=250, folder=1), timeout=8.0)
-                for d in arch_res or []:
-                    did = getattr(d, "id", None)
-                    key = str(did) if did is not None else str(id(d))
-                    if key not in seen:
-                        seen.add(key)
-                        ent = getattr(d, "entity", None)
-                        inp_e = getattr(d, "input_entity", None)
-                        uname = getattr(ent, "username", None)
-                        raw_u = f"@{uname}" if uname else str(did)
-                        ttl = str(getattr(d, "name", None) or getattr(d, "title", None) or key).strip()
-                        _v3x_940_register_entity(did, ent, inp_e, raw_u)
-                        out.append({
-                            "id": did,
-                            "chat_id": did,
-                            "peer_id": did,
-                            "raw": raw_u,
-                            "title": ttl,
-                            "name": ttl,
-                            "type": "group",
-                            "is_group": True,
-                            "is_channel": False,
-                            "is_user": False,
-                            "entity": ent,
-                            "input_entity": inp_e,
-                        })
-            except Exception:
-                pass
-    finally:
-        _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
-    return out
 
 def _v3x_930_collect_msg_texts(m) -> list[str]:
     res = []
@@ -1090,7 +860,6 @@ import asyncio as _v3x_950_aio
 import re as _v3x_950_re
 
 _V3X_950_ENTITY_MAP = {}
-_V3X_950_BURST_CNT = 0
 
 def _v3x_950_cache_into_client(cli_obj, ent, inp_ent=None):
     if cli_obj is None or (ent is None and inp_ent is None):
@@ -1258,13 +1027,19 @@ class _V3X_950_SmartForwardProxy:
             orig_method = getattr(real, item)
 
             async def _smart_send(entity, *args, **kwargs):
-                global _V3X_950_BURST_CNT
                 _V3X_GOD_STATE["allow_bulk"] = _V3X_GOD_STATE.get("allow_bulk", 0) + 1
                 _V3X_GOD_STATE["sending_active"] = True
                 try:
+                    gate = _V3X_GOD_STATE.get("send_gate")
+                    ensure_hook = _V3X_GOD_STATE.get("ensure_online")
+                    is_tg_client = bool(getattr(real, "_is_telegram", False))
                     try:
                         if not real.is_connected():
-                            await _v3x_950_aio.wait_for(real.connect(), timeout=10.0)
+                            if callable(ensure_hook):
+                                try: await ensure_hook(real, False)
+                                except Exception: pass
+                            if not real.is_connected():
+                                await _v3x_950_aio.wait_for(real.connect(), timeout=10.0)
                     except Exception:
                         pass
 
@@ -1300,30 +1075,130 @@ class _V3X_950_SmartForwardProxy:
                             if frec and frec.get("entity") is not None:
                                 call_kwargs["from_peer"] = frec["entity"]
 
-                    # No artificial burst pause — only real server FloodWait triggers backoff.
+                    req_cls = fwd_cls = reply_cls = None
+                    if not is_tg_client:
+                        try:
+                            from splusthon.tl.functions.messages import SendMessageRequest as _V3X_SMR, ForwardMessagesRequest as _V3X_FMR
+                            from splusthon.tl.types import InputReplyToMessage as _V3X_IRM
+                            req_cls, fwd_cls, reply_cls = _V3X_SMR, _V3X_FMR, _V3X_IRM
+                        except Exception:
+                            req_cls = fwd_cls = reply_cls = None
 
+                    inp_names = ("InputPeerUser", "InputPeerChat", "InputPeerChannel", "InputPeerSelf",
+                                 "InputPeerUserFromMessage", "InputPeerChannelFromMessage")
+                    # شناسه تصادفی ثابت برای هر پیام منطقی: همه تلاش‌های مجدد همان را می‌فرستند تا پیام تکراری ساخته نشود
+                    rand_id = random.getrandbits(63) or 1
+                    gate_peer_key = str(entity)
+                    _fwd_alive = _V3X_GOD_STATE.get("fwd_alive") or (lambda: True)
                     last_exc = None
                     for t_cand in uniq_targets:
-                        for _attempt in range(3):
+                        for _attempt in range(8):
                             try:
-                                return await _v3x_950_aio.wait_for(
-                                    orig_method(t_cand, *call_args, **call_kwargs),
-                                    timeout=15.0,
-                                )
+                                if gate is not None:
+                                    ok_turn = await gate.wait_turn(gate_peer_key, _fwd_alive, True)
+                                    if not ok_turn:
+                                        return None
+                                if req_cls is not None and item == "send_message":
+                                    inp_e = t_cand
+                                    if type(inp_e).__name__ not in inp_names:
+                                        try: inp_e = await _v3x_950_aio.wait_for(real.get_input_entity(inp_e), timeout=6.0)
+                                        except Exception: pass
+                                    msg_arg = call_args[0] if call_args else call_kwargs.get("message", "")
+                                    rep = call_kwargs.get("reply_to") or (call_args[1] if len(call_args) > 1 else None)
+                                    rkw = dict(peer=inp_e, message=str(msg_arg or ""), no_webpage=False, random_id=rand_id)
+                                    if rep is not None and reply_cls is not None:
+                                        try: rkw["reply_to"] = reply_cls(int(rep))
+                                        except Exception: pass
+                                    return await _v3x_950_aio.wait_for(real(req_cls(**rkw)), timeout=18.0)
+                                if fwd_cls is not None and item == "forward_messages":
+                                    msgs_arg = call_args[0] if call_args else call_kwargs.get("messages")
+                                    from_arg = call_args[1] if len(call_args) > 1 else call_kwargs.get("from_peer")
+                                    id_list, src_raw = [], from_arg
+                                    if isinstance(msgs_arg, (list, tuple)):
+                                        for mm in msgs_arg:
+                                            if isinstance(mm, int):
+                                                id_list.append(mm)
+                                            else:
+                                                id_list.append(int(getattr(mm, "id")))
+                                                if src_raw is None:
+                                                    src_raw = getattr(mm, "peer_id", None) or getattr(mm, "chat_id", None)
+                                    elif isinstance(msgs_arg, int):
+                                        id_list = [msgs_arg]
+                                    else:
+                                        mid = getattr(msgs_arg, "id", None)
+                                        if mid is None:
+                                            raise TypeError("unsupported forward payload")
+                                        id_list = [int(mid)]
+                                        if src_raw is None:
+                                            src_raw = getattr(msgs_arg, "peer_id", None) or getattr(msgs_arg, "chat_id", None)
+                                    to_inp, src_inp = t_cand, src_raw
+                                    if type(to_inp).__name__ not in inp_names:
+                                        to_inp = await _v3x_950_aio.wait_for(real.get_input_entity(to_inp), timeout=6.0)
+                                    if type(src_inp).__name__ not in inp_names:
+                                        src_inp = await _v3x_950_aio.wait_for(real.get_input_entity(src_inp), timeout=6.0)
+                                    rids = [int((rand_id + i) & 0x7FFFFFFFFFFFFFFF) or 1 for i in range(len(id_list))]
+                                    return await _v3x_950_aio.wait_for(
+                                        real(fwd_cls(from_peer=src_inp, id=id_list, to_peer=to_inp, random_id=rids)),
+                                        timeout=18.0,
+                                    )
+                                # تلگرام یا حالت پشتیبانی‌نشده: یک تلاش (بدون تکرار کورکورانه با شناسه جدید)
+                                return await _v3x_950_aio.wait_for(orig_method(t_cand, *call_args, **call_kwargs), timeout=18.0)
+                            except asyncio.CancelledError:
+                                cur_t = asyncio.current_task()
+                                if cur_t is not None and getattr(cur_t, "cancelling", lambda: 0)() > 0:
+                                    raise
+                                last_exc = ConnectionError("V3X_NOT_SENT: canceled pending")
+                                if callable(ensure_hook):
+                                    try: await ensure_hook(real, False)
+                                    except Exception: pass
+                                await _v3x_950_aio.sleep(min(0.3 + 0.25 * _attempt, 2.5))
+                                continue
                             except Exception as ex:
                                 last_exc = ex
-                                es = str(ex).lower()
-                                if any(w in es for w in ("forbidden", "write", "banned", "kicked", "left", "deactivated", "deleted", "admin")):
+                                kind = _v3x_classify_send_error(ex)
+                                if kind == "forbidden":
                                     raise
-                                if any(w in es for w in ("flood", "wait", "too many", "429", "slowmode", "rate")):
-                                    wait_s = _v3x_950_extract_wait_seconds(ex)
-                                    await _v3x_950_aio.sleep(wait_s)
+                                if kind in ("flood", "transport429"):
+                                    wait_s = _v3x_extract_flood_seconds(ex) if kind == "flood" else min(20.0, 2.0 * (2 ** min(_attempt, 4)))
+                                    if wait_s is None:
+                                        wait_s = 5.0
+                                    if gate is not None:
+                                        try: await gate.on_flood(wait_s, str(t_cand))
+                                        except Exception: pass
+                                    else:
+                                        await _v3x_950_aio.sleep(min(wait_s, 30.0))
+                                    if kind == "transport429" and callable(ensure_hook):
+                                        try: await ensure_hook(real, False)
+                                        except Exception: pass
                                     continue
+                                if kind in ("conn", "not_sent", "server", "timeout"):
+                                    if callable(ensure_hook):
+                                        try: await ensure_hook(real, False)
+                                        except Exception: pass
+                                    # برای تلگرام (بدون random_id ثابت) تکرار خطای مبهم ممکن است پیام را دوبار بفرستد؛
+                                    # همچنین نباید به کاندیدای بعدی رفت چون همان مقصد دوباره ارسال می‌شود.
+                                    if is_tg_client and kind in ("conn", "server", "timeout"):
+                                        raise
+                                    await _v3x_950_aio.sleep(min(0.4 + 0.3 * _attempt, 3.0))
+                                    continue
+                                if kind == "entity":
+                                    # این نامزد مقصد نامعتبر است؛ سریع به نامزد بعدی برو (نه ۸ تلاش تکراری)
+                                    try:
+                                        _V3X_950_ENTITY_MAP.pop(str(t_cand).strip().lower(), None)
+                                    except Exception:
+                                        pass
+                                    break
+                                # تلگرام شناسه ثابت پیام ندارد؛ هر خطای مبهم نباید به تلاش/کاندید
+                                # بعدی برود چون ممکن است پیام قبلاً ارسال شده باشد.
+                                if is_tg_client:
+                                    raise
                                 break
                     if last_exc is not None:
                         raise last_exc
                 finally:
-                    _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+                    _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 0) - 1)
+                    if _V3X_GOD_STATE.get("allow_bulk", 0) <= 0:
+                        _V3X_GOD_STATE["sending_active"] = False
 
             return _smart_send
 
@@ -1423,11 +1298,20 @@ def get_device_id() -> str:
                 return cached
     except Exception: pass
     parts = [platform.system(), platform.machine(), platform.node()]
+    # یک بار getprop (بدون پارامتر همه پراپ‌ها را می‌دهد) به‌جای ۴ ساب‌پروسه جداگانه؛
+    # اگر گوشی نبود/خطا داد سریع رد می‌شود تا استارتاپ هیچ‌وقت منتظر نماند.
+    props = {}
+    try:
+        raw_props = subprocess.check_output(["getprop"], stderr=subprocess.DEVNULL, timeout=0.7).decode("utf-8", "ignore")
+        for line in raw_props.splitlines():
+            mm = re.match(r"\[(.+?)\]\s*:\s*\[(.*?)\]", line)
+            if mm:
+                props[mm.group(1)] = mm.group(2).strip()
+    except Exception:
+        pass
     for p in ("ro.product.brand", "ro.product.model", "ro.product.device", "ro.build.id"):
-        try:
-            out = subprocess.check_output(["getprop", p], stderr=subprocess.DEVNULL, timeout=1).decode().strip()
-            if out: parts.append(out)
-        except Exception: pass
+        out = props.get(p, "")
+        if out: parts.append(out)
     did = "V3X-" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16].upper()
     try: open(DEV_FILE, "w", encoding="utf-8").write(did)
     except Exception: pass
@@ -1486,6 +1370,7 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str
     if not ck: return "ERROR", "لطفاً کلید لایسنس را وارد کنید.", "", WEBSITE_URL, "pro"
     payload = {"action": "verify", "source": "app", "key": ck, "license": ck, "hwid": did, "device_id": did, "app_version": APP_VERSION}
     base, err = LICENSE_URL.rstrip("/"), "عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
+    import httpx
     _timeout = httpx.Timeout(connect=3.5, read=5.0, write=3.5, pool=3.5)
     async with httpx.AsyncClient(timeout=_timeout, follow_redirects=True) as http:
         for mode, url in (("POST", f"{base}/api/verify"), ("POST", f"{base}/verify"), ("GET", f"{base}/verify"), ("GET", base), ("POST", base)):
@@ -1503,14 +1388,47 @@ async def check_license(raw_key: str, did: str) -> tuple[str, str, str, str, str
                     return "OK", str(d.get("message") or d.get("msg") or "لایسنس تایید شد ✅"), ck, upd, plan
                 msg = d.get("message") or d.get("error") or d.get("reason") or d.get("msg")
                 if msg: return "ERROR", str(msg), ck, upd, "pro"
-            except (httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout) as e:
-                err = f"عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
+            except (httpx.ConnectTimeout, httpx.ConnectError, httpx.ReadTimeout):
+                err = "عدم اتصال به سرور لایسنس؛ اینترنت خود را بررسی کنید."
                 break
             except Exception as e:
                 err = f"خطا در ارتباط با سرور: {e}"
     return "ERROR", err, ck, WEBSITE_URL, "pro"
 
+_V3X_WS_RESET_PATCHED = False
+
+def _v3x_disable_ws_periodic_reset():
+    """حذف ری‌ست اجباری ۳۰ دقیقه‌ای WebSocket؛ ری‌ست خودکار کتابخانه از داخل تسک
+    خودش، تسک reconnect را cancel و اتصال را وسط ارسال قطع می‌کرد."""
+    global _V3X_WS_RESET_PATCHED
+    if _V3X_WS_RESET_PATCHED:
+        return
+    _V3X_WS_RESET_PATCHED = True
+
+    async def _v3x_ws_no_periodic_reset(self):
+        try:
+            while getattr(self, "_connected", False):
+                await asyncio.sleep(3600.0)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
+
+    for _pkg in ("splusthon", "telethon"):
+        try:
+            _ws_mod = importlib.import_module(f"{_pkg}.network.connection.websocket")
+            _ws_cls = getattr(_ws_mod, "ConnectionWebSocket", None)
+            if _ws_cls is not None and not getattr(_ws_cls, "_v3x_no_periodic_reset", False):
+                _ws_cls._reconnect_loop = _v3x_ws_no_periodic_reset
+                _ws_cls._v3x_no_periodic_reset = True
+        except Exception:
+            continue
+
 def create_splus_client(sess_path: str = SESSION_PATH):
+    try:
+        _v3x_disable_ws_periodic_reset()
+    except Exception:
+        pass
     if sess_path == TG_SESSION_PATH or "v3x_tg_" in os.path.basename(sess_path):
         return _v3x_install_antiflood_shield(_V3XTelegramCompatClient(sess_path))
     import splusthon
@@ -1525,6 +1443,14 @@ def create_splus_client(sess_path: str = SESSION_PATH):
     if cls is None: raise RuntimeError("کلاس کلاینت در splusthon یافت نشد")
     try: c = cls(sess_path, connection_retries=-1, retry_delay=1, auto_reconnect=True)
     except TypeError: c = cls(sess_path)
+    # Disable silent internal FloodWait sleeps and hidden automatic retries so our pipeline
+    # is the only place that paces/retries; prevents duplicate messages on server timeouts.
+    for _attr, _val in (("flood_sleep_threshold", 0), ("_request_retries", 0), ("_raise_last_call_error", True)):
+        try:
+            if hasattr(c, _attr):
+                setattr(c, _attr, _val)
+        except Exception:
+            pass
     boost_sqlite_session(c, sess_path)
     return _v3x_install_antiflood_shield(c)
 
@@ -1693,15 +1619,232 @@ def make_toggle(title: str, sub: str, init: bool, on_toggle):
 def footer_box():
     return ft.Container(margin=ft.Margin.only(top=6), padding=ft.Padding.symmetric(vertical=8, horizontal=12), border_radius=ft.BorderRadius.all(10), bgcolor=BG_CARD, border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Text(f"نسخه {APP_VERSION}  |  طراحی و توسعه: ", size=11, color=TEXT_MUTED), ft.Text(CREATOR_ID, size=12, weight=ft.FontWeight.BOLD, color=RED_NEON, selectable=True)]))
 
+# === V3X_STABLE_SEND_GATE_BEGIN ===
+def _v3x_extract_flood_seconds(ex):
+    """استخراج دقیق ثانیه‌های FloodWait/SlowMode از هر نوع خطای سرور؛ در غیر این صورت None."""
+    try:
+        nm = type(ex).__name__.lower()
+        secs = getattr(ex, "seconds", None)
+        if secs is None:
+            secs = getattr(ex, "capture", None)
+        code = getattr(ex, "code", None)
+        if secs is not None and ("flood" in nm or "slowmode" in nm or "slow_mode" in nm or "wait" in nm or code in (420, 429)):
+            try:
+                v = float(secs)
+                return max(1.0, v)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    s = str(ex).lower()
+    if any(k in s for k in ("flood_wait", "flood wait", "wait of", "slow_mode", "slowmode", "too many requests", "flood:", "rate limit", "http code 429")):
+        m = re.search(r"(?:wait of|flood_wait[_ ]?|wait[_ ]?|slow_mode[_ ]?wait[_ ]?|slowmode[_ ]?|retry[_ -]?after[: ]*)[: ]*(\d+(?:\.\d+)?)", s)
+        if m:
+            try:
+                return max(1.0, float(m.group(1)))
+            except Exception:
+                pass
+        try:
+            secs = getattr(ex, "seconds", None) or getattr(ex, "capture", None)
+            if secs is not None:
+                return max(1.0, float(secs))
+        except Exception:
+            pass
+        return 5.0
+    return None
+
+
+def _v3x_classify_send_error(ex) -> str:
+    """دسته‌بندی دقیق خطای ارسال: transport429 | flood | timeout | not_sent | forbidden | server | conn | entity | other"""
+    try:
+        nm = type(ex).__name__.lower()
+        s = str(ex).lower()
+        code = getattr(ex, "code", None)
+        if ("invalidbuffer" in nm and code == 429) or ("http code 429" in s) or ("http_code_429" in s):
+            return "transport429"
+        if "invalidbuffer" in nm or "invalidbuffer" in s or "invalid checksum" in s or "invalid checksum" in nm:
+            return "conn"
+        if ("flood" in nm) or ("slowmode" in nm) or ("slow_mode" in s) or (code == 420) or any(
+            k in s for k in ("flood_wait", "flood wait", "wait of", "slow_mode", "slowmode", "too many requests", "rate limit")
+        ):
+            return "flood"
+        if isinstance(ex, (asyncio.TimeoutError, TimeoutError)) or "timeout" in nm or "timedout" in nm:
+            return "timeout"
+        if "cancel" in nm:
+            return "cancel"
+        if "v3x_not_sent" in s or "cannot send requests while disconnected" in s:
+            return "not_sent"
+        if any(n in nm for n in (
+            "chatwriteforbidden", "userbanned", "channelforbidden", "chatforbidden", "chatadminrequired",
+            "channelprivate", "channelpvt", "bannedrights", "usernotparticipant", "messageauthorrequired",
+            "messageidinvalid", "messageempty",
+        )) or any(k in s for k in ("forbidden", "banned", "kicked", "not enough rights", "chat_write_forbidden", "user_banned")):
+            return "forbidden"
+        if any(n in nm for n in ("servererror", "rpccallfail", "rpcmcgetfail", "interdccall", "interdccallrich")) or any(
+            k in s for k in ("rpc_call_fail", "rpc_mcget_fail", "interdc_call", "internal server error", "internal_server_error")
+        ):
+            return "server"
+        if any(n in nm for n in (
+            "connectionerror", "clientconnectionerror", "clientoserror", "serverdisconnectederror",
+            "oserror", "eof", "brokenpipe", "websocket", "connectionreset", "connectionaborted",
+        )) or any(k in s for k in (
+            "not connected", "disconnected", "connection closed", "connection reset", "connection aborted",
+            "broken pipe", "server closed", "websocket", "eof", "no route to host", "getaddrinfo",
+            "name resolution", "network is unreachable", "unexpected eof",
+        )):
+            return "conn"
+        if any(n in nm for n in (
+            "peeridinvalid", "username", "usernamenotoccupied", "channelinvalid", "chatinvalid",
+            "userdeactivated", "inputuserdeactivated", "entity", "peer", "useridinvalid", "chatidinvalid",
+        )) or any(k in s for k in (
+            "peer_id_invalid", "peer id invalid", "username", "input entity", "entity", "no user has",
+            "chat not found", "user not found", "peer not found", "channel not found",
+        )):
+            return "entity"
+        if "invalid" in s and "buffer" not in s:
+            return "entity"
+    except Exception:
+        pass
+    return "other"
+
+
+class _V3XSendGate:
+    """دروازه سراسری ارسال برای همه ارسال‌های سریالی (چندتایی/توربو):
+
+    * فاصله زمانی یکنواخت بین شروع همه پیام‌ها (جلوگیری از رگبار همزمان چند worker)
+    * فاصله جداگانه برای هر مقصد (جلوگیری از FloodWait روی یک چت/کانال)
+    * FloodWait مشترک: به محض دیدن محدودیت، همه workerها تا پایان کامل زمان اعلام‌شده
+      سرور (+۱ ثانیه حاشیه) متوقف می‌شوند؛ نه خواب جداگانه هر worker
+    * یادگیری خودکار و ماندگار: پس از هر FloodWait فاصله امن افزایش و در فایل ذخیره می‌شود
+      تا در اجراهای بعدی همان محدودیت دوباره رخ ندهد.
+    """
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._cfg_path = os.path.join(STORAGE_DIR, "v3x_pace.json")
+        saved = load_json(self._cfg_path, {})
+        try:
+            gap = float(saved.get("gap", 0.25))
+        except Exception:
+            gap = 0.25
+        try:
+            floor = float(saved.get("floor", 0.20))
+        except Exception:
+            floor = 0.20
+        self.gap = min(max(gap, 0.16), 6.0)
+        self.floor = min(max(floor, 0.16), self.gap)
+        try:
+            self.last_flood = float(saved.get("last_flood", 0.0) or 0.0)
+        except Exception:
+            self.last_flood = 0.0
+        # اگر همین چند دقیقه پیش محدودیت خورده بود، محتاط‌تر شروع کن
+        if self.last_flood and (time.time() - self.last_flood) < 1800:
+            self.gap = min(6.0, max(self.gap, self.floor * 1.1))
+        self.flood_until = 0.0
+        self.next_global = 0.0
+        self.peer_next = {}
+        self.peer_gap = 0.40
+        self.ok_streak = 0
+        self.flood_events = 0
+
+    def _save_locked(self):
+        try:
+            save_json(self._cfg_path, {
+                "gap": round(self.gap, 4),
+                "floor": round(self.floor, 4),
+                "last_flood": self.last_flood,
+                "updated": time.time(),
+            })
+        except Exception:
+            pass
+
+    def effective_gap(self, smooth: bool = True) -> float:
+        if smooth:
+            return self.gap
+        return max(0.08, self.gap * 0.5)
+
+    async def wait_turn(self, peer_key: str, is_running, smooth: bool = True) -> bool:
+        """تا فراهم‌شدن نوبت این پیام صبر می‌کند؛ اگر ارسال متوقف شد False برمی‌گرداند."""
+        pkey = str(peer_key or "")
+        while True:
+            if not is_running():
+                return False
+            async with self._lock:
+                now = time.monotonic()
+                if self.flood_until > now:
+                    delay = min(0.25, self.flood_until - now)
+                else:
+                    gap_now = self.effective_gap(smooth)
+                    target = max(self.next_global, self.peer_next.get(pkey, 0.0))
+                    if target <= now + 0.0005:
+                        self.next_global = now + gap_now
+                        self.peer_next[pkey] = now + max(gap_now, self.peer_gap)
+                        if len(self.peer_next) > 500:
+                            cut = now - 10.0
+                            self.peer_next = {k: v for k, v in self.peer_next.items() if v > cut}
+                        return True
+                    delay = min(max(0.001, target - now), 0.12)
+            await asyncio.sleep(delay)
+
+    async def on_flood(self, seconds, peer_key: str = ""):
+        """ثبت FloodWait: توقف کامل همه ارسال‌ها + افزایش فاصله امن. خروجی: (w, episode_new, remaining)"""
+        try:
+            w = float(seconds)
+        except Exception:
+            w = 5.0
+        if w <= 0:
+            w = 1.0
+        w = min(w, 900.0)
+        async with self._lock:
+            now = time.monotonic()
+            new_episode = now >= (self.flood_until - 0.05)
+            until = now + w + 1.0
+            if until > self.flood_until:
+                self.flood_until = until
+            if new_episode:
+                self.flood_events += 1
+                # سطح امن جدید هرگز پایین‌تر از فاصله‌ای که به FloodWait منجر شد نمی‌رود
+                self.floor = min(6.0, max(self.floor, self.gap * 1.12))
+                self.gap = min(6.0, max(self.gap * 1.45 + 0.02, self.floor))
+                self.ok_streak = 0
+                self.last_flood = time.time()
+                self._save_locked()
+            pkey = str(peer_key or "")
+            self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until + self.gap * 2.0)
+            return w, new_episode, max(0.0, self.flood_until - now)
+
+    async def on_success(self):
+        async with self._lock:
+            self.ok_streak += 1
+            if self.ok_streak >= 40 and self.gap > self.floor + 0.001:
+                self.ok_streak = 0
+                self.gap = max(self.floor, self.gap * 0.95)
+                self._save_locked()
+# === V3X_STABLE_SEND_GATE_END ===
+
 async def main(page: ft.Page):
     page.title, page.bgcolor, page.theme_mode, page.scroll, page.rtl = "V3X Selfbot", BG_GALAXY, ft.ThemeMode.DARK, ft.ScrollMode.AUTO, True
     page.padding = ft.Padding.only(top=32, left=10, right=10, bottom=10)
 
-    did = get_device_id()
+    # اولین فریم مفید در همان میلی‌ثانیه‌های اول (قبل از هر کار سنگین/شبکه/زیرپروسه)
+    try:
+        page.controls.clear()
+        page.add(ft.Container(
+            expand=True, alignment=ft.Alignment.CENTER,
+            content=ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                ft.Text("V3X SELFBOT", size=24, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                ft.Text("⚡ در حال آماده‌سازی...", size=12, color=TEXT_MUTED),
+            ]),
+        ))
+        page.update()
+    except Exception:
+        pass
+
+    did = await asyncio.to_thread(get_device_id)
     clock_cfg = load_json(CLOCK_CFG_FILE, {"enabled": False, "base_first": "", "base_last": "", "style": "bold", "target_field": "first", "sep": "|", "bg_keep_alive": True})
-    fwd_meta = load_json(FWD_META_FILE, {"locked": False, "text": "", "interval_min": "5"})
     grp_bot_cfg = load_json(GRP_BOT_FILE, {"bot_id": "", "active_groups": []})
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
+    sched_lock = asyncio.Lock()
     now_t = datetime.datetime.now(TEHRAN_TZ)
 
     # === V3X_TG_PACER_HELPER ===
@@ -1724,7 +1867,7 @@ async def main(page: ft.Page):
         "multi_messages": load_json(SAVED_MSGS_FILE, ["سلام!", "چطوری؟", "خوبی؟", "چه خبر؟", "پیام تست V3X"]),
         "multi_rounds": "10", "multi_rate": "5", "multi_delay": "0", "multi_running": False, "multi_status": "آماده ارسال چندتایی",
         "turbo_count": "100", "turbo_rate": "5", "turbo_delay": "0", "turbo_running": False, "turbo_status": "آماده ارسال توربو",
-        "anti_lag": True, "reply_hop": False, "entity_cache": {}, "dialog_entities": {},
+        "anti_lag": True, "smooth_pace": True, "reply_hop": False, "entity_cache": {}, "dialog_entities": {},
         "kick_target_id": "", "kick_target_title": "", "kick_has_perm": None, "kick_members_count": 0,
         "kick_cached_cid": "", "kick_cached_members": [], "kick_cached_peers": [],
         "kick_running": False, "kick_status": "یک گپ را از لیست زیر انتخاب کنید",
@@ -1736,6 +1879,9 @@ async def main(page: ft.Page):
         "fwd_setup_client": None, "fwd_setup_phone": "", "fwd_setup_hash": None, "fwd_setup_otp": False, "fwd_setup_2fa": False,
         "fwd_running": False, "fwd_cycle_count": 0, "fwd_status": "آماده شروع فوروارد خودکار",
     }
+    send_gate = _V3XSendGate()
+    _V3X_GOD_STATE["send_gate"] = send_gate
+    _V3X_GOD_STATE["fwd_alive"] = lambda: bool(st.get("fwd_running"))
 
     file_picker = None
     def _on_file_picked(e):
@@ -1800,40 +1946,196 @@ async def main(page: ft.Page):
                 if me is not None:
                     ids = extract_all_uids(me)
                     if ids:
-                        st["my_ids"] = ids
+                        if st.get("client") is c:
+                            st["my_ids"] = ids
                         return ids
             except Exception:
                 await asyncio.sleep(0.2)
         return st["my_ids"]
 
+    # === V3X_CONN_COORDINATOR_BEGIN ===
+    # هماهنگی کامل با auto-reconnect داخلی splusthon/telethon:
+    # تا وقتی _reconnecting داخلی فعال است هرگز connect/disconnect بیرونی نمی‌زنیم؛
+    # چون disconnect هم‌زمان، _connection را None می‌کند و reconnect داخلی برای همیشه
+    # در حلقه خطا گیر می‌کند (ریشه اصلی قطع ناگهانی و کامل وسط ارسال).
+    _V3X_NATIVE_RECONNECT_WAIT = 22.0
+
+    def _v3x_conn_phase(cli_obj) -> str:
+        """ok = سالم | reconnecting = reconnect داخلی در جریان | dead = قطع واقعی"""
+        try:
+            if cli_obj is None:
+                return "dead"
+            raw_c = getattr(cli_obj, "_cli", cli_obj)
+            snd = getattr(raw_c, "_sender", None)
+            if snd is None:
+                return "ok" if cli_obj.is_connected() else "dead"
+            if bool(getattr(snd, "_reconnecting", False)):
+                return "reconnecting"
+            if bool(getattr(snd, "_user_connected", True)) is False:
+                return "dead"
+            rl = getattr(snd, "_recv_loop_handle", None)
+            sl = getattr(snd, "_send_loop_handle", None)
+            if (rl is not None and rl.done()) or (sl is not None and sl.done()):
+                return "dead"
+            if not cli_obj.is_connected():
+                return "dead"
+            conn = getattr(snd, "_connection", None)
+            if conn is not None and bool(getattr(conn, "_connected", True)) is False:
+                # لایه اتصال اول _connected را False می‌کند و چند میلی‌ثانیه بعد
+                # recv loop داخلی _reconnecting را True می‌کند؛ در این فاصله نباید
+                # reconnect بیرونی زد وگرنه با reconnect داخلی races می‌کند.
+                return "reconnecting"
+            return "ok"
+        except Exception:
+            return "dead"
+
+    async def _v3x_cancel_native_reconnect(snd):
+        """لغو تسک reconnect داخلی در حال اجرا؛ قبل از ری‌استارت تمیز صدا زده می‌شود."""
+        if snd is None:
+            return
+        victims = []
+        try:
+            cur = asyncio.current_task()
+            for t in asyncio.all_tasks():
+                if t is cur or t.done():
+                    continue
+                try:
+                    c = t.get_coro()
+                    cr = getattr(c, "cr_code", None)
+                    fn = (getattr(cr, "co_filename", "") or "").lower()
+                    nm = getattr(cr, "co_name", "") or ""
+                    if nm == "_reconnect" and ("mtprotosender" in fn or "telethon" in fn or "splusthon" in fn):
+                        victims.append(t)
+                except Exception:
+                    continue
+            for t in victims:
+                t.cancel()
+            if victims:
+                try:
+                    await asyncio.wait_for(asyncio.gather(*victims, return_exceptions=True), timeout=1.5)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            snd._reconnecting = False
+        except Exception:
+            pass
+
+    def _v3x_ensure_client_loops(cli_obj):
+        """اطمینان از زنده بودن تسک‌های update/keepalive پس از هر بازیابی اتصال."""
+        try:
+            raw_c = getattr(cli_obj, "_cli", cli_obj)
+            if raw_c is None:
+                return
+            loop = asyncio.get_running_loop()
+            for attr, meth in (("_updates_handle", "_update_loop"), ("_keepalive_handle", "_keepalive_loop")):
+                fn = getattr(raw_c, meth, None)
+                if not callable(fn):
+                    continue
+                t = getattr(raw_c, attr, None)
+                if t is None or t.done():
+                    try:
+                        setattr(raw_c, attr, loop.create_task(fn()))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    async def _v3x_recover_locked(cli_obj, wait_s: float = _V3X_NATIVE_RECONNECT_WAIT) -> bool:
+        """بازیابی امن با فرض اینکه قفل اتصال از قبل گرفته شده است."""
+        deadline = time.monotonic() + max(2.0, float(wait_s))
+        while True:
+            phase = _v3x_conn_phase(cli_obj)
+            if phase == "ok":
+                raw_c = getattr(cli_obj, "_cli", cli_obj)
+                _v3x_hook_connection_recv(getattr(raw_c, "_sender", None))
+                _v3x_ensure_client_loops(cli_obj)
+                return True
+            if phase == "dead" or time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.12)
+        raw_c = getattr(cli_obj, "_cli", cli_obj)
+        snd = getattr(raw_c, "_sender", None)
+        if _v3x_conn_phase(cli_obj) == "reconnecting":
+            await _v3x_cancel_native_reconnect(snd)
+        if _v3x_conn_phase(cli_obj) == "ok":
+            _v3x_hook_connection_recv(getattr(raw_c, "_sender", None))
+            _v3x_ensure_client_loops(cli_obj)
+            return True
+        # ری‌استارت تمیز فقط در حالت dead یا reconnect گیرکرده (نه در reconnect عادی)
+        try:
+            if snd is not None:
+                # اول جلوی شروع reconnect داخلی جدید گرفته می‌شود (_start_reconnect
+                # فقط وقتی _user_connected True باشد تسک می‌سازد)، بعد هر تسک
+                # reconnect داخلی در حال اجرا لغو و _reconnecting پاک می‌شود.
+                try: snd._user_connected = False
+                except Exception: pass
+            await _v3x_cancel_native_reconnect(snd)
+            await cli_obj.disconnect()
+        except Exception:
+            pass
+        await asyncio.sleep(0.18)
+        try:
+            if snd is not None:
+                # اگر disconnect به خاطر _connection=None زودهنگام برگشته بود،
+                # پرچم _user_connected باید دستی پاک شود وگرنه connect() بی‌اثر است.
+                if bool(getattr(snd, "_user_connected", False)) or getattr(snd, "_connection", None) is None:
+                    snd._user_connected = False
+                snd._reconnecting = False
+            await asyncio.wait_for(cli_obj.connect(), timeout=10.0)
+        except Exception:
+            pass
+        ok = _v3x_conn_phase(cli_obj) == "ok"
+        if ok:
+            raw_c = getattr(cli_obj, "_cli", cli_obj)
+            _v3x_hook_connection_recv(getattr(raw_c, "_sender", None))
+            _v3x_ensure_client_loops(cli_obj)
+        return ok
+
+    def _v3x_set_badge(txt_val: str, col_val: str):
+        try:
+            if conn_badge.value != txt_val or conn_badge.color != col_val:
+                conn_badge.value, conn_badge.color = txt_val, col_val
+                up_ctrl(conn_badge)
+        except Exception:
+            pass
+
     async def ensure_online(c, reset: bool = False) -> bool:
+        # پارامتر reset فقط برای سازگاری امضا نگه داشته شده؛ اتصال سالم هرگز
+        # به‌زور قطع نمی‌شود چون قطع اجباری وسط ارسال، reconnect داخلی را می‌کشت.
+        if _v3x_conn_phase(c) == "ok":
+            _v3x_ensure_client_loops(c)
+            st["last_rec_ts"] = time.monotonic()
+            st["last_net_ok"] = time.monotonic()
+            _v3x_set_badge("🟢 متصل", "#10B981")
+            return True
         async with rec_lock:
-            now = time.monotonic()
-            if c.is_connected() and (not reset or (now - st["last_rec_ts"] < 4.0)):
-                return True
-            try:
-                if reset:
-                    st["last_rec_ts"] = now
-                    try: await asyncio.wait_for(c.disconnect(), timeout=2.5)
-                    except Exception: pass
-                    await asyncio.sleep(0.3)
-                if not c.is_connected():
-                    conn_badge.value, conn_badge.color = "🟡 اتصال مجدد...", "#F59E0B"; up_ctrl(conn_badge)
-                    await asyncio.wait_for(c.connect(), timeout=10.0); st["last_rec_ts"] = time.monotonic()
-                if conn_badge.value != "🟢 متصل":
-                    conn_badge.value, conn_badge.color = "🟢 متصل", "#10B981"; up_ctrl(conn_badge)
+            if _v3x_conn_phase(c) == "ok":
+                _v3x_ensure_client_loops(c)
+                st["last_rec_ts"] = time.monotonic()
                 st["last_net_ok"] = time.monotonic()
+                _v3x_set_badge("🟢 متصل", "#10B981")
                 return True
-            except Exception:
-                conn_badge.value, conn_badge.color = "🔴 قطع اتصال", RED_NEON; up_ctrl(conn_badge)
-                return False
+            _v3x_set_badge("🟡 اتصال مجدد...", "#F59E0B")
+            ok = await _v3x_recover_locked(c)
+            if ok:
+                st["last_rec_ts"] = time.monotonic()
+                st["last_net_ok"] = time.monotonic()
+                _v3x_set_badge("🟢 متصل", "#10B981")
+            else:
+                _v3x_set_badge("🔴 قطع اتصال", RED_NEON)
+            return ok
+    _V3X_GOD_STATE["ensure_online"] = ensure_online
+    # === V3X_CONN_COORDINATOR_END ===
 
     async def verify_alive(c):
         if st["turbo_running"] or st["multi_running"] or st["kick_running"]: return
-        if not c.is_connected(): await ensure_online(c, False); return
+        if _v3x_conn_phase(c) != "ok": await ensure_online(c, False); return
         if time.monotonic() - st["last_net_ok"] > 45.0:
             try: await asyncio.wait_for(c.get_me(), timeout=5.0); st["last_net_ok"] = time.monotonic()
-            except Exception: await ensure_online(c, True)
+            except Exception:
+                if _v3x_conn_phase(c) != "ok": await ensure_online(c, False)
 
     async def resolve_peer(c, raw: str):
         k = (raw or "").strip()
@@ -1925,31 +2227,6 @@ async def main(page: ft.Page):
     async def fetch_dialogs(lim: int = 20):
         return await _v3x_930_split_20_recent(_orig_fetch_dialogs)
 
-    _orig_fetch_dialogs = fetch_dialogs
-    async def _orig_fetch_dialogs(lim: int = 120) -> list[dict]:
-        c = get_client()
-        st["dialogs_loading"] = True; items = []
-        try:
-            await ensure_online(c)
-            for d in await get_dialogs_list(c, lim):
-                ent = getattr(d, "entity", None)
-                inp = getattr(d, "input_entity", None)
-                cid = getattr(d, "id", None) or (getattr(ent, "id", None) if ent else None) or getattr(d, "chat_id", None)
-                if cid is None: continue
-                title = getattr(d, "name", None) or getattr(d, "title", None) or (getattr(ent, "title", None) or getattr(ent, "first_name", None) if ent else None) or str(cid)
-                cs, iu, ig, ic = str(cid), getattr(d, "is_user", None), getattr(d, "is_group", None), getattr(d, "is_channel", None)
-                if inp is not None: st["entity_cache"][cs] = inp
-                elif ent is not None: st["entity_cache"][cs] = ent
-                st["dialog_entities"][cs] = {"entity": ent, "input": inp, "raw_id": getattr(ent, "id", None) if ent else None}
-                kind = "pv" if (iu is True or cs.startswith("u0") or (cs.lstrip("-").isdigit() and int(cs) > 0 and not ig and not ic)) else ("channel" if (cs.startswith("c0") or (ic and (getattr(ent, "broadcast", False) or not getattr(ent, "megagroup", False)) and not ig)) else "group")
-                items.append({"id": cs, "title": str(title), "kind": kind})
-        except Exception as ex: log(f"خطا در دریافت چت‌ها: {ex}", RED_NEON)
-        st["dialogs_loading"], st["dialogs"] = False, items
-        cb = st.get("on_dlg_cb")
-        if callable(cb): cb()
-        return items
-    async def fetch_dialogs(lim: int = 20):
-        return await _v3x_930_split_20_recent(_orig_fetch_dialogs)
 
     async def get_msgs_list(c, peer, lim: int = 15) -> list:
         for mn in ("get_messages", "iter_messages", "get_history"):
@@ -2106,123 +2383,332 @@ async def main(page: ft.Page):
             for kw in ("reply_to", "reply_to_msg_id", "reply_to_message_id"):
                 try:
                     r = fn(peer, txt, **{kw: rep})
-                    return await asyncio.wait_for(r, timeout=10.0) if inspect.isawaitable(r) else r
+                    return await asyncio.wait_for(r, timeout=15.0) if inspect.isawaitable(r) else r
                 except TypeError: continue
         r = fn(peer, txt)
-        return await asyncio.wait_for(r, timeout=10.0) if inspect.isawaitable(r) else r
+        return await asyncio.wait_for(r, timeout=15.0) if inspect.isawaitable(r) else r
 
-    async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None) -> bool:
+    async def send_pipeline_msg(c, peer, raw_t: str, text: str, rep=None, rpool: list | None = None, flood_box: list | None = None, run_mode: str = "") -> bool:
+        """ارسال یک پیام با دروازه سراسری و تضمین عدم ارسال تکراری:
+        - هر پیام منطقی یک random_id ثابت دارد؛ همه تلاش‌های مجدد همان درخواست را
+          می‌فرستند تا سرور در صورت تکرار، پیام تکراری نسازد.
+        - محدودیت 429 لایه انتقال (WebSocket) به‌عنوان محدودیت نرخ با مکث کوتاه
+          تصاعدی و اتصال مجدد خودکار مدیریت می‌شود.
+        - FloodWait و خطاهای موقت سرور/شبکه/تایم‌اوت تا سقف محدود دوباره تلاش
+          می‌شوند و هرگز باعث توقف کل دسته یا سوختن پیام نمی‌شوند.
+        """
         cli = get_client()
-        sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-        if not callable(sfn): return False
         exact_text = (text or "").strip()
         if not exact_text: return False
-
+        def _running():
+            # هر دسته فقط تا وقتی زنده است که پرچم همان دسته روشن باشد؛
+            # روشن‌شدن دسته دیگر (توربو/چندتایی) هرگز نباید worker قدیمی را زنده کند.
+            if run_mode == "multi":
+                return bool(st.get("multi_running"))
+            if run_mode == "turbo":
+                return bool(st.get("turbo_running"))
+            return bool(st.get("turbo_running") or st.get("multi_running"))
+        smooth_now = bool(st.get("smooth_pace", True))
         eff_rep = random.choice(rpool) if (rep is None and rpool and random.random() < 0.5) else rep
-        for att in range(1, 3):
-            if not (st.get("turbo_running") or st.get("multi_running")):
-                return False
+        peer_key = str(raw_t or "")
+        flood_retries = 0
+        transport_retries = 0
+        transient_retries = 0
+        not_sent_retries = 0
+        hard_fail = 0
+        rand_id = random.getrandbits(63) or 1
+        is_tg_now = bool(getattr(cli, "_is_telegram", False)) or st.get("platform") == "telegram"
+        parsed_text, parsed_entities = exact_text, None
+        if not is_tg_now:
             try:
-                if not cli.is_connected():
-                    await ensure_online(cli, False)
-                    cli = get_client()
-                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-                    peer = await resolve_peer(cli, raw_t)
-                await _call_send(sfn, peer, exact_text, eff_rep)
-                st["last_net_ok"] = time.monotonic()
-                st["_consec_to"] = 0
-                return True
-            except Exception as ex:
-                err_low = str(ex).lower()
-                w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_low)) else None)
-                if w:
-                    slp = min(max(1, int(w)), 20)
-                    st["_last_send_err"] = f"محدودیت سرور (FloodWait {slp}ث)"
-                    st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
-                    st["_pause_sec"] = st.get("_pause_sec", 0) + slp
-                    if flood_box is not None: flood_box[0] = slp
-                    end_w = time.monotonic() + slp
-                    while time.monotonic() < end_w and (st.get("turbo_running") or st.get("multi_running")):
-                        await asyncio.sleep(min(0.2, max(0.0, end_w - time.monotonic())))
-                    if flood_box is not None: flood_box[0] = 0
-                    continue
-                if isinstance(ex, (asyncio.TimeoutError, TimeoutError)):
-                    st["_last_send_err"] = "تایم‌اوت پاسخ سرور"
-                    st["_timeout_cnt"] = st.get("_timeout_cnt", 0) + 1
-                    cto = st.get("_consec_to", 0) + 1
-                    st["_consec_to"] = cto
-                    # Wait briefly so stalled MTProto queue drains instead of retry-storming
-                    end_to = time.monotonic() + min(0.35 * cto, 1.5)
-                    while time.monotonic() < end_to and (st.get("turbo_running") or st.get("multi_running")):
-                        await asyncio.sleep(min(0.15, max(0.0, end_to - time.monotonic())))
-                    return False
-                st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
-                st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
-                if any(k in err_low for k in ("disconnect", "broken", "reset", "closed", "socket", "eof")):
-                    await ensure_online(cli, False)
-                    cli = get_client()
-                    sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
-                elif any(k in err_low for k in ("peer", "entity", "invalid", "not found")):
-                    st["entity_cache"].pop((raw_t or "").strip(), None)
-                    peer = await resolve_peer(cli, raw_t)
-                await asyncio.sleep(0.08 * att)
-        return False
+                parser = getattr(cli, "_parse_message_text", None)
+                if callable(parser):
+                    _pt, _pe = await parser(exact_text, ())
+                    if _pt:
+                        parsed_text, parsed_entities = _pt, _pe
+            except Exception:
+                parsed_text, parsed_entities = exact_text, None
+        _send_msg_req_cls = None
+        _input_reply_cls = None
+        if not is_tg_now:
+            try:
+                import splusthon.tl.functions.messages as _v3x_msg_fn
+                import splusthon.tl.types as _v3x_tl_types
+                _send_msg_req_cls = getattr(_v3x_msg_fn, "SendMessageRequest", None)
+                _input_reply_cls = getattr(_v3x_tl_types, "InputReplyToMessage", None)
+            except Exception:
+                _send_msg_req_cls, _input_reply_cls = None, None
 
-    _v3x_reconn_lock = asyncio.Lock()
-    _orig_call_send_v640 = _call_send
-
-    def _is_truly_connected(cli_obj) -> bool:
-        try:
-            if not cli_obj.is_connected():
-                return False
-            raw_c = getattr(cli_obj, "_cli", cli_obj)
-            snd = getattr(raw_c, "_sender", None)
-            if snd is not None:
-                if getattr(snd, "_user_connected", True) is False:
-                    return False
-                rl = getattr(snd, "_recv_loop_handle", None)
-                sl = getattr(snd, "_send_loop_handle", None)
-                if (rl is not None and rl.done()) or (sl is not None and sl.done()):
-                    return False
-            return True
-        except Exception:
-            return False
-
-    async def _ensure_fast_conn(cli_obj):
-        if _is_truly_connected(cli_obj):
-            return
-        async with _v3x_reconn_lock:
-            if not _is_truly_connected(cli_obj):
+        async def _send_once():
+            nonlocal cli, peer, flood_retries, transport_retries, transient_retries, not_sent_retries, hard_fail
+            while _running():
                 try:
-                    await asyncio.wait_for(cli_obj.connect(), timeout=7.0)
-                    _v3x_hook_connection_recv(getattr(getattr(cli_obj, "_cli", cli_obj), "_sender", None))
-                except Exception:
+                    # ابتدا سلامت اتصال، سپس نوبت دروازه؛ اگر چند worker پشت سر هم
+                    # منتظر بازیابی اتصال بمانند، بعد از بازیابی هر کدام جداگانه از
+                    # دروازه نوبت می‌گیرند و رگبار هم‌زمان شکل نمی‌گیرد.
+                    if _v3x_conn_phase(cli) != "ok":
+                        ok_now = await ensure_online(cli, False)
+                        cli = get_client()
+                        if ok_now and _v3x_conn_phase(cli) == "ok":
+                            try: peer = await resolve_peer(cli, raw_t)
+                            except Exception: pass
+                        else:
+                            raise ConnectionError("V3X_NOT_SENT: not connected")
+                    if not await send_gate.wait_turn(peer_key, _running, smooth_now):
+                        return False
+                    if _v3x_conn_phase(cli) != "ok":
+                        # اتصال در حین انتظار نوبت قطع شد؛ این نوبت ارسال نمی‌شود و
+                        # چرخه بعدی ابتدا اتصال را بازیابی می‌کند.
+                        continue
+                    if _send_msg_req_cls is not None:
+                        inp_peer = peer
+                        if type(inp_peer).__name__ not in (
+                            "InputPeerUser", "InputPeerChat", "InputPeerChannel", "InputPeerSelf",
+                            "InputPeerUserFromMessage", "InputPeerChannelFromMessage",
+                        ):
+                            getter = getattr(cli, "get_input_entity", None)
+                            if callable(getter):
+                                try:
+                                    inp_peer = await asyncio.wait_for(getter(inp_peer), timeout=5.0)
+                                except Exception:
+                                    pass
+                        req_kwargs = dict(
+                            peer=inp_peer,
+                            message=parsed_text,
+                            no_webpage=False,
+                            entities=(parsed_entities or None),
+                            random_id=rand_id,
+                        )
+                        if eff_rep is not None and _input_reply_cls is not None:
+                            try:
+                                rv = int(getattr(eff_rep, "id", eff_rep))
+                                req_kwargs["reply_to"] = _input_reply_cls(rv)
+                            except Exception:
+                                pass
+                        _req = _send_msg_req_cls(**req_kwargs)
+                        await _call_send(lambda *a, **k: cli(_req), None, None, None)
+                    else:
+                        sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
+                        if not callable(sfn):
+                            return False
+                        await _call_send(sfn, peer, parsed_text, eff_rep)
+                    st["last_net_ok"] = time.monotonic()
+                    st["_consec_to"] = 0
+                    if flood_box is not None: flood_box[0] = 0
+                    await send_gate.on_success()
+                    return True
+                except asyncio.CancelledError:
+                    cur_t = asyncio.current_task()
+                    if (not _running()) or (cur_t is not None and getattr(cur_t, "cancelling", lambda: 0)() > 0):
+                        raise
+                    # فقط future همین RPC توسط disconnect داخلی لغو شده است؛ worker و کل دسته نباید بمیرند
+                    st["_last_send_err"] = "اتصال لحظه‌ای قطع شد؛ ادامه خودکار دسته"
+                    st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                    st["_consec_to"] = 0
+                    if flood_box is not None: flood_box[0] = 0
+                    transient_retries += 1
+                    if transient_retries > 60 or not _running():
+                        return False
                     try:
-                        await asyncio.wait_for(cli_obj.disconnect(), timeout=1.0)
+                        cli = get_client()
+                        await ensure_online(cli, False)
                     except Exception:
                         pass
-                    await asyncio.wait_for(cli_obj.connect(), timeout=7.0)
-                    _v3x_hook_connection_recv(getattr(getattr(cli_obj, "_cli", cli_obj), "_sender", None))
+                    await asyncio.sleep(0.2)
+                    continue
+                except Exception as ex:
+                    kind = _v3x_classify_send_error(ex)
+                    if kind == "transport429":
+                        transport_retries += 1
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        backoff = min(30.0, 2.0 * (2 ** min(transport_retries - 1, 4))) + random.uniform(0.0, 0.5)
+                        slp, new_ep, _left = await send_gate.on_flood(backoff, peer_key)
+                        if flood_box is not None: flood_box[0] = max(1, int(round(slp)))
+                        st["_last_send_err"] = f"محدودیت نرخ سرور (HTTP 429) — مکث {int(round(slp))}ث و ادامه خودکار"
+                        if new_ep:
+                            st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
+                            st["_pause_sec"] = st.get("_pause_sec", 0) + int(round(slp))
+                        st["_consec_to"] = 0
+                        if transport_retries > 60 or not _running():
+                            return False
+                        try:
+                            cli = get_client()
+                            if _v3x_conn_phase(cli) != "ok":
+                                await ensure_online(cli, False)
+                            cli = get_client()
+                            try: peer = await resolve_peer(cli, raw_t)
+                            except Exception: pass
+                        except Exception:
+                            pass
+                        continue
+                    w = _v3x_extract_flood_seconds(ex) if kind == "flood" else None
+                    if kind == "flood" or w is not None:
+                        flood_retries += 1
+                        w_eff = w if w is not None else 5.0
+                        slp, new_ep, _left = await send_gate.on_flood(w_eff, peer_key)
+                        if flood_box is not None: flood_box[0] = max(1, int(round(slp)))
+                        if new_ep:
+                            st["_last_send_err"] = f"محدودیت سرور (FloodWait {int(round(slp))}ث) — مکث کامل و ادامه خودکار"
+                            st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
+                            st["_pause_sec"] = st.get("_pause_sec", 0) + int(round(slp))
+                        st["_consec_to"] = 0
+                        if flood_retries > 500 or not _running():
+                            return False
+                        continue
+                    if kind == "timeout":
+                        # با random_id ثابت، تلاش مجدد امن است و پیام تکراری ساخته نمی‌شود
+                        transient_retries += 1
+                        st["_last_send_err"] = "تایم‌اوت پاسخ سرور؛ تلاش مجدد ایمن با همان شناسه پیام"
+                        st["_timeout_cnt"] = st.get("_timeout_cnt", 0) + 1
+                        st["_consec_to"] = st.get("_consec_to", 0) + 1
+                        if flood_box is not None: flood_box[0] = 0
+                        # در تلگرام (بدون random_id ثابت) تکرار پس از تایم‌اوت ممکن است پیام را دوبار بفرستد
+                        if is_tg_now or transient_retries > 12 or not _running():
+                            return False
+                        try:
+                            cli = get_client()
+                            if _v3x_conn_phase(cli) != "ok":
+                                await ensure_online(cli, False)
+                            cli = get_client()
+                        except Exception:
+                            pass
+                        await asyncio.sleep(min(0.5 + 0.35 * transient_retries, 3.0))
+                        continue
+                    if kind == "not_sent":
+                        not_sent_retries += 1
+                        st["_last_send_err"] = "اتصال موقتاً قطع بود؛ تلاش مجدد خودکار بدون ارسال تکراری"
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        if flood_box is not None: flood_box[0] = 0
+                        if not_sent_retries > 600 or not _running():
+                            return False
+                        cli = get_client()
+                        await asyncio.sleep(min(0.2 + 0.05 * not_sent_retries, 1.0))
+                        continue
+                    if kind == "conn":
+                        transient_retries += 1
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        st["_last_send_err"] = f"اتصال موقتاً قطع شد؛ بازیابی خودکار ({type(ex).__name__})"
+                        if flood_box is not None: flood_box[0] = 0
+                        if is_tg_now or transient_retries > 30 or not _running():
+                            st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
+                            return False
+                        try:
+                            cli = get_client()
+                            await ensure_online(cli, False)
+                            cli = get_client()
+                            try: peer = await resolve_peer(cli, raw_t)
+                            except Exception: pass
+                        except Exception:
+                            pass
+                        await asyncio.sleep(min(0.35 + 0.25 * transient_retries, 2.5))
+                        continue
+                    if kind == "server":
+                        transient_retries += 1
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        st["_last_send_err"] = f"خطای موقت سرور ({type(ex).__name__})؛ تلاش مجدد خودکار"
+                        if flood_box is not None: flood_box[0] = 0
+                        if is_tg_now or transient_retries > 20 or not _running():
+                            return False
+                        await asyncio.sleep(min(0.6 + 0.4 * transient_retries, 3.0))
+                        continue
+                    if kind == "entity":
+                        hard_fail += 1
+                        st["_last_send_err"] = f"خطای مقصد ({type(ex).__name__}): {str(ex)[:40]}"
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        st["entity_cache"].pop((raw_t or "").strip(), None)
+                        try: _V3X_PEER_CACHE.clear()
+                        except Exception: pass
+                        try:
+                            cli = get_client()
+                            peer = await resolve_peer(cli, raw_t)
+                        except Exception:
+                            pass
+                        if hard_fail <= 2 and _running():
+                            await asyncio.sleep(0.15)
+                            continue
+                        return False
+                    if kind == "forbidden":
+                        st["_last_send_err"] = f"دسترسی ارسال به مقصد بسته است ({type(ex).__name__})"
+                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                        return False
+                    hard_fail += 1
+                    st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
+                    st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
+                    if hard_fail > 3 or not _running():
+                        return False
+                    await asyncio.sleep(0.25 * hard_fail)
+                    continue
+            return False
+
+        try:
+            return await _send_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as ex:
+            st["_last_send_err"] = f"{type(ex).__name__}: {str(ex)[:40]}"
+            return False
+
+    _v3x_reconn_lock = rec_lock
+    _orig_call_send_v640 = _call_send
+
+    def _v3x_drop_cancelled_pending(cli_obj):
+        """حذف RPCهای timeout/لغوشده از pending و صف ارسال تا reconnect داخلی آن‌ها را دوباره نفرستد."""
+        try:
+            raw_c = getattr(cli_obj, "_cli", cli_obj)
+            snd = getattr(raw_c, "_sender", None)
+            if snd is None:
+                return
+            _is_canc = lambda x: bool(getattr(getattr(x, "future", None), "cancelled", lambda: False)())
+            pend = getattr(snd, "_pending_state", None)
+            if isinstance(pend, dict):
+                gone = [k for k, stt in list(pend.items()) if _is_canc(stt)]
+                for k in gone:
+                    pend.pop(k, None)
+            sq = getattr(snd, "_send_queue", None)
+            dq = getattr(sq, "_deque", None)
+            if dq is not None:
+                try:
+                    keep = [x for x in list(dq) if not _is_canc(x)]
+                    if len(keep) != len(dq):
+                        dq.clear()
+                        dq.extend(keep)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _is_truly_connected(cli_obj) -> bool:
+        return _v3x_conn_phase(cli_obj) == "ok"
+
+    async def _ensure_fast_conn(cli_obj):
+        if _v3x_conn_phase(cli_obj) == "ok":
+            return True
+        async with _v3x_reconn_lock:
+            if _v3x_conn_phase(cli_obj) == "ok":
+                return True
+            return await _v3x_recover_locked(cli_obj)
 
     async def _call_send(fn, peer, txt: str, rep=None):
+        # تک‌تلاش واقعی: هیچ retry داخلی روی همان پیام انجام نمی‌شود تا ارسال تکراری رخ ندهد.
+        # مدیریت FloodWait و خطاهای اتصال در send_pipeline_msg متمرکز است.
         st["_active_send_rpcs"] = st.get("_active_send_rpcs", 0) + 1
         _V3X_GOD_STATE["pending_rpcs"] = max(_V3X_GOD_STATE.get("pending_rpcs", 0), st["_active_send_rpcs"])
         _V3X_GOD_STATE["sending_active"] = True
         _v3x_wake_rx_now()
         try:
-            for _try_i in range(3):
-                try:
-                    await _ensure_fast_conn(get_client())
-                    return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=12.0)
-                except Exception as _send_ex:
-                    err_s = str(_send_ex).lower()
-                    if isinstance(_send_ex, (asyncio.TimeoutError, TimeoutError)) or "flood" in err_s or "wait" in err_s or _try_i == 2:
-                        raise
-                    try:
-                        await _ensure_fast_conn(get_client())
-                    except Exception:
-                        pass
-                    await asyncio.sleep(0.01)
+            cli_cur = get_client()
+            if _v3x_conn_phase(cli_cur) != "ok":
+                ok_conn = await _ensure_fast_conn(cli_cur)
+                if (not ok_conn) or _v3x_conn_phase(cli_cur) != "ok":
+                    raise ConnectionError("V3X_NOT_SENT: not connected")
+            try:
+                return await asyncio.wait_for(_orig_call_send_v640(fn, peer, txt, rep), timeout=16.5)
+            except (asyncio.TimeoutError, TimeoutError):
+                _v3x_drop_cancelled_pending(cli_cur)
+                raise
+            except asyncio.CancelledError:
+                _v3x_drop_cancelled_pending(cli_cur)
+                raise
         finally:
             rem = max(0, st.get("_active_send_rpcs", 1) - 1)
             st["_active_send_rpcs"] = rem
@@ -2395,44 +2881,56 @@ async def main(page: ft.Page):
     async def process_channel_schedules(c=None):
         if not st["chan_tasks"]:
             return
-        cli = get_client()
-        now_ts = datetime.datetime.now(TEHRAN_TZ).timestamp()
-        changed = False
-        for task in list(st["chan_tasks"]):
-            if task.get("status") != "pending":
-                continue
-            due_ts = float(task.get("due_ts", 0))
-            if due_ts <= 0:
-                continue
-            if now_ts >= due_ts:
-                task["status"] = "running"
+        # _loop و _tick هم‌زمان این تابع را صدا می‌زنند؛ قفل از ارسال دوباره یک تسک جلوگیری می‌کند
+        async with sched_lock:
+            if not st["chan_tasks"]:
+                return
+            cli = get_client()
+            now_ts = datetime.datetime.now(TEHRAN_TZ).timestamp()
+            changed = False
+            for task in list(st["chan_tasks"]):
+                if task.get("status") != "pending":
+                    continue
+                due_ts = float(task.get("due_ts", 0))
+                if due_ts <= 0:
+                    continue
+                if now_ts >= due_ts:
+                    task["status"] = "running"
+                    save_json(_active_paths()[3], st["chan_tasks"])
+                    cb_q = st.get("on_chan_queue_cb")
+                    if callable(cb_q):
+                        cb_q()
+                    ok, info_msg = await send_channel_post(
+                        cli,
+                        task["channel_id"],
+                        task.get("clip_path", ""),
+                        task.get("caption", ""),
+                        task.get("media_url", ""),
+                    )
+                    task["status"] = "done" if ok else "failed"
+                    task["result"] = info_msg
+                    changed = True
+                    log(f"📢 بات کانال ({task.get('channel_title', '')}): {info_msg}", "#10B981" if ok else RED_NEON)
+            if changed:
                 save_json(_active_paths()[3], st["chan_tasks"])
                 cb_q = st.get("on_chan_queue_cb")
                 if callable(cb_q):
                     cb_q()
-                ok, info_msg = await send_channel_post(
-                    cli,
-                    task["channel_id"],
-                    task.get("clip_path", ""),
-                    task.get("caption", ""),
-                    task.get("media_url", ""),
-                )
-                task["status"] = "done" if ok else "failed"
-                task["result"] = info_msg
-                changed = True
-                log(f"📢 بات کانال ({task.get('channel_title', '')}): {info_msg}", "#10B981" if ok else RED_NEON)
-        if changed:
-            save_json(_active_paths()[3], st["chan_tasks"])
-            cb_q = st.get("on_chan_queue_cb")
-            if callable(cb_q):
-                cb_q()
 
     async def sync_clock(c, force: bool = False):
         if not clock_cfg.get("enabled"): return
+        # هنگام ارسال دسته‌ای/توربو/کیک/فوروارد، آپدیت نام پروفایل به تعویق می‌افتد تا
+        # هیچ RPC اضافه یا قطع اتصال وسط ارسال رخ ندهد (بعد از پایان ارسال خودکار انجام می‌شود)
+        if st.get("turbo_running") or st.get("multi_running") or st.get("kick_running") or st.get("fwd_running"):
+            return
         cli = get_client()
         now_m = datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M")
         if (not force and st["last_clock_min"] == now_m) or clk_lock.locked(): return
         async with clk_lock:
+            # بازبینی داخل قفل تا دو فراخوان هم‌زمان (_loop و _tick) دو بار آپدیت نزنند
+            if not force and st["last_clock_min"] == now_m: return
+            if st.get("turbo_running") or st.get("multi_running") or st.get("kick_running") or st.get("fwd_running"):
+                return
             for att in (1, 2):
                 try:
                     await verify_alive(cli)
@@ -2447,7 +2945,10 @@ async def main(page: ft.Page):
                     log(f"⏰ ساعت آپدیت شد: {nf} {nl}".strip(), "#10B981"); return
                 except Exception as ex:
                     if att == 2: log(f"خطای ساعت: {ex}", RED_NEON)
-                    else: await ensure_online(cli, True)
+                    else:
+                        if _v3x_conn_phase(cli) != "ok":
+                            await ensure_online(cli, False)
+                        await asyncio.sleep(0.2)
 
     async def start_bg(c):
         _wd_gen = int(st.get('_bg_gen', 0))
@@ -2455,7 +2956,11 @@ async def main(page: ft.Page):
             fail_cnt = 0
             tick_i = 0
             while st.get('_bg_gen', 0) == _wd_gen:
-                _V3X_GOD_STATE['sending_active'] = bool(st.get('turbo_running') or st.get('multi_running'))
+                _V3X_GOD_STATE['sending_active'] = bool(
+                    st.get('turbo_running') or st.get('multi_running')
+                    or st.get('_active_send_rpcs', 0) > 0
+                    or _V3X_GOD_STATE.get('allow_bulk', 0) > 0
+                )
                 await asyncio.sleep(0.5)
                 if st.get('_bg_gen', 0) != _wd_gen:
                     break
@@ -2465,14 +2970,13 @@ async def main(page: ft.Page):
                 tick_i = 0
                 try:
                     cli_w = get_client()
-                    raw_w = getattr(cli_w, '_cli', cli_w)
-                    snd_w = getattr(raw_w, '_sender', None)
-                    need_reconn = (not cli_w.is_connected()) or (snd_w is not None and getattr(snd_w, '_user_connected', True) is False)
-                    if need_reconn:
-                        await asyncio.wait_for(cli_w.connect(), timeout=12.0)
-                        fail_cnt = 0
-                        st['last_net_ok'] = time.monotonic()
-                        log('🔄 اتصال به سرور بازیابی شد ✅', '#10B981')
+                    if _v3x_conn_phase(cli_w) != 'ok':
+                        if await _ensure_fast_conn(cli_w):
+                            fail_cnt = 0
+                            st['last_net_ok'] = time.monotonic()
+                            log('🔄 اتصال به سرور بازیابی شد ✅', '#10B981')
+                        else:
+                            fail_cnt += 1
                     else:
                         await asyncio.wait_for(cli_w.get_me(), timeout=15.0)
                         fail_cnt = 0
@@ -2481,15 +2985,14 @@ async def main(page: ft.Page):
                     fail_cnt += 1
                     if fail_cnt >= 3:
                         try:
-                            cli_w = get_client()
-                            await asyncio.wait_for(cli_w.connect(), timeout=12.0)
-                            fail_cnt = 0
-                            st['last_net_ok'] = time.monotonic()
-                            log('🔄 اتصال پس از نوسان اینترنت مجدداً برقرار شد ✅', '#10B981')
+                            if await _ensure_fast_conn(get_client()):
+                                fail_cnt = 0
+                                st['last_net_ok'] = time.monotonic()
+                                log('🔄 اتصال پس از نوسان اینترنت مجدداً برقرار شد ✅', '#10B981')
                         except Exception:
                             pass
 
-        asyncio.create_task(_keepalive_watchdog())
+        st["_wd_task"] = asyncio.create_task(_keepalive_watchdog())
         if st["bg_started"]: return
         st["bg_started"] = True
         async def _tick(r, w):
@@ -2500,33 +3003,35 @@ async def main(page: ft.Page):
         try: await asyncio.start_server(_tick, "127.0.0.1", 48392)
         except Exception: pass
         async def _loop():
-            while st["client"] is not None:
-                try:
-                    cli_now = get_client()
-                    if clock_cfg.get("enabled"):
-                        await sync_clock(cli_now, False)
-                    await process_channel_schedules(cli_now)
-                except Exception:
-                    pass
-
+            # تک‌حلقه ماندگار: هنگام ورود/تغییر پلتفرم client موقتاً None می‌شود؛
+            # حلقه نباید برای همیشه تمام شود (وگرنه ساعت و زمان‌بندی کانال مرده می‌ماند).
+            while True:
                 sleep_s = 2.0
-                try:
-                    now_ts = datetime.datetime.now(TEHRAN_TZ).timestamp()
-                    pending_dues = [
-                        float(t.get("due_ts", 0))
-                        for t in st["chan_tasks"]
-                        if t.get("status") == "pending" and float(t.get("due_ts", 0)) > 0
-                    ]
-                    if pending_dues:
-                        rem = min(pending_dues) - now_ts
-                        if rem <= 0:
-                            sleep_s = 0.02
-                        elif rem < sleep_s:
-                            sleep_s = rem
-                except Exception:
-                    pass
+                if st.get("client") is not None:
+                    try:
+                        cli_now = get_client()
+                        if clock_cfg.get("enabled"):
+                            await sync_clock(cli_now, False)
+                        await process_channel_schedules(cli_now)
+                    except Exception:
+                        pass
+                    try:
+                        now_ts = datetime.datetime.now(TEHRAN_TZ).timestamp()
+                        pending_dues = [
+                            float(t.get("due_ts", 0))
+                            for t in st["chan_tasks"]
+                            if t.get("status") == "pending" and float(t.get("due_ts", 0)) > 0
+                        ]
+                        if pending_dues:
+                            rem = min(pending_dues) - now_ts
+                            if rem <= 0:
+                                sleep_s = 0.02
+                            elif rem < sleep_s:
+                                sleep_s = rem
+                    except Exception:
+                        pass
                 await asyncio.sleep(sleep_s)
-        asyncio.create_task(_loop())
+        st["_loop_task"] = asyncio.create_task(_loop())
 
     def show_update(msg: str, url: str):
         page.controls.clear()
@@ -2547,6 +3052,7 @@ async def main(page: ft.Page):
         st["platform"] = plat
         st["_bg_gen"] = int(st.get("_bg_gen", 0)) + 1
         st["client"] = None
+        st["my_ids"] = set()
         st["dialogs"] = []
         st["dialog_entities"] = {}
         st["selected_targets"] = {}
@@ -2565,52 +3071,30 @@ async def main(page: ft.Page):
         st["multi_messages"] = load_json(sm_f, [])
         st["chan_tasks"] = load_json(ch_f, [])
         st["active_group_bots"] = load_json(gb_f, [])
-        if plat == "telegram":
-            page.controls.clear()
-            page.add(
-                ft.Container(
-                    bgcolor=BG_CARD,
-                    padding=20,
-                    border_radius=ft.BorderRadius.all(14),
-                    border=ft.Border.all(1.2, BORDER_ACTIVE),
-                    content=ft.Column(
-                        spacing=10,
-                        controls=[
-                            ft.Text("✈️ سلف تلگرام", size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
-                            ft.Text("در حال آماده‌سازی بخش تلگرام...", size=13, color="#F59E0B"),
-                        ],
-                    ),
-                )
-            )
-            try:
-                safe_up()
-            except Exception:
-                pass
-        if plat == "telegram":
-            page.controls.clear()
-            page.add(
-                ft.Container(
-                    bgcolor=BG_CARD,
-                    padding=20,
-                    border_radius=ft.BorderRadius.all(14),
-                    border=ft.Border.all(1.2, BORDER_ACTIVE),
-                    content=ft.Column(
-                        spacing=10,
-                        controls=[
-                            ft.Text("✈️ سلف تلگرام", size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
-                            ft.Text("در حال آماده‌سازی بخش تلگرام...", size=13, color="#F59E0B"),
-                        ],
-                    ),
-                )
-            )
-            try:
-                safe_up()
-            except Exception:
-                pass
+        # صفحهٔ «در حال اتصال» بلافاصله نمایش داده می‌شود تا UI هرگز پشت اتصال شبکه قفل نشود
+        plat_title = "✈️ سلف تلگرام" if plat == "telegram" else "💬 سلف سروش پلاس"
         try:
+            page.controls.clear()
+            page.add(ft.Container(
+                bgcolor=BG_CARD, padding=20, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                content=ft.Column(spacing=10, controls=[
+                    ft.Text(plat_title, size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
+                    ft.Text("⏳ در حال اتصال به سرور...", size=13, color="#F59E0B"),
+                ]),
+            ))
+            page.update()
+        except Exception:
+            pass
+        await asyncio.sleep(0.02)
+        try:
+            # ورود کتابخانه سنگین در نخ پس‌زمینه انجام می‌شود تا UI هنگام لود قفل نشود
+            if plat == "telegram":
+                await asyncio.to_thread(_v3x_load_telegram)
+            else:
+                await asyncio.to_thread(importlib.import_module, "splusthon")
             c = get_client()
             try:
-                await asyncio.wait_for(c.connect(), timeout=6 if plat == "telegram" else 12)
+                await asyncio.wait_for(c.connect(), timeout=6 if plat == "telegram" else 10)
             except Exception:
                 if plat == "telegram" and hasattr(c, "connect"):
                     try:
@@ -2622,12 +3106,10 @@ async def main(page: ft.Page):
             except Exception:
                 pass
             st["last_net_ok"] = time.monotonic()
-            if await c.is_user_authorized():
+            if await asyncio.wait_for(c.is_user_authorized(), timeout=6.0):
                 st["client"] = c
-                try:
-                    await asyncio.wait_for(get_my_ids(c), timeout=8)
-                except Exception:
-                    pass
+                # شناسه‌های خودی در پس‌زمینه گرفته می‌شوند تا داشبورد معطل شبکه نماند
+                asyncio.create_task(get_my_ids(c))
                 try:
                     await start_bg(c)
                 except Exception:
@@ -2768,7 +3250,7 @@ async def main(page: ft.Page):
                         await asyncio.wait_for(c.sign_in(st["phone"], code), timeout=15.0)
                 btn.disabled = False
                 boost_sqlite_session(c, _active_paths()[0])
-                await get_my_ids(c)
+                asyncio.create_task(get_my_ids(c))
                 await start_bg(c)
                 show_dashboard()
             except asyncio.TimeoutError:
@@ -2812,22 +3294,27 @@ async def main(page: ft.Page):
             page.update()
 
     async def _v3x_socket_guardian_2s():
-        while _V3X_GOD_STATE.get("logged_in", False):
+        # این نگهبان تا پایان عمر برنامه زنده می‌ماند؛ در صفحه ورود/تغییر پلتفرم فقط
+        # کاری انجام نمی‌دهد و پس از ورود دوباره بدون نیاز به ساخت تسک جدید ادامه می‌دهد.
+        while True:
             await asyncio.sleep(2.0)
-            if not _V3X_GOD_STATE.get("logged_in", False):
-                break
+            if (not _V3X_GOD_STATE.get("logged_in", False)) or st.get("client") is None:
+                continue
             try:
                 c_g = get_client()
-                if not _is_truly_connected(c_g):
+                if _v3x_conn_phase(c_g) != "ok":
                     await _ensure_fast_conn(c_g)
+                else:
+                    raw_g = getattr(c_g, "_cli", c_g)
+                    _v3x_hook_connection_recv(getattr(raw_g, "_sender", None))
                 _v3x_maybe_gc(force=False)
             except Exception:
                 pass
 
     def _build_dashboard_inner():
-        if not st.get("_guardian_started"):
-            st["_guardian_started"] = True
-            asyncio.create_task(_v3x_socket_guardian_2s())
+        _g_task = st.get("_guardian_task")
+        if _g_task is None or _g_task.done():
+            st["_guardian_task"] = asyncio.create_task(_v3x_socket_guardian_2s())
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
@@ -2855,14 +3342,11 @@ async def main(page: ft.Page):
 
         _orig_fetch_msgs = fetch_msgs
         async def fetch_msgs(raw: str, lim: int = 15) -> list[dict]:
-            try:
-                res_m = await _orig_fetch_msgs(raw, lim)
-                for _it in res_m or []:
-                    if isinstance(_it, dict) and "text" in _it:
-                        _it["text"] = _v3x_clean_preview_text(_it["text"], 42)
-                return res_m
-            finally:
-                _V3X_GOD_STATE["allow_bulk"] = max(0, _V3X_GOD_STATE.get("allow_bulk", 1) - 1)
+            res_m = await _orig_fetch_msgs(raw, lim)
+            for _it in res_m or []:
+                if isinstance(_it, dict) and "text" in _it:
+                    _it["text"] = _v3x_clean_preview_text(_it["text"], 42)
+            return res_m
 
         def set_tgt(v: str):
             val = (v or "").strip()
@@ -2881,68 +3365,6 @@ async def main(page: ft.Page):
         # ==========================================
         # تب ۱: چت‌ها
         # ==========================================
-        def _orig_make_antiflood_btn():
-            def _btn_label():
-                if _V3X_GOD_STATE["enabled"]:
-                    drp = _V3X_GOD_STATE["dropped"]
-                    return f"👑 حالت خدا (ضد رگبار PV): روشن ✅ | دفع: {drp:,}"
-                return "👑 حالت خدا (ضد رگبار PV): خاموش ❌"
-
-            async def _tog_af(e):
-                _V3X_GOD_STATE["enabled"] = not _V3X_GOD_STATE["enabled"]
-                _V3X_GOD_STATE["flood_mode"] = False
-                lbl = _btn_label()
-                bg = "#065F46" if _V3X_GOD_STATE["enabled"] else "#7F1D1D"
-                try:
-                    af_btn.bgcolor = bg
-                    if hasattr(af_btn, "text") and isinstance(getattr(af_btn, "text", None), str):
-                        af_btn.text = lbl
-                    elif hasattr(getattr(af_btn, "content", None), "value"):
-                        af_btn.content.value = lbl
-                except Exception:
-                    pass
-                log("👑 حالت خدا (ضد هنگ و ضد رگبار PV) تغییر کرد.", "#10B981" if _V3X_GOD_STATE["enabled"] else "#F59E0B")
-                safe_up()
-
-            af_btn, _ = make_btn(
-                _btn_label(),
-                _tog_af,
-                bgcolor="#065F46" if _V3X_GOD_STATE["enabled"] else "#7F1D1D",
-                height=38,
-            )
-            return af_btn
-        def make_antiflood_btn():
-            _af_panel_holder = ft.Container(visible=False, content=build_autoforward())
-            async def _toggle_autoforward_panel(e):
-                _af_panel_holder.visible = not _af_panel_holder.visible
-                try:
-                    safe_up()
-                except Exception:
-                    page.update()
-            _af_quick_btn = _af_btn("📤 فوروارد خودکار لینکدونی", _toggle_autoforward_panel, bg="#1E3A8A", h=38)
-            return ft.Column(spacing=6, controls=[ft.Row(wrap=True, spacing=6, controls=[_orig_make_antiflood_btn(), _af_quick_btn]), _af_panel_holder])
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
         def build_af_ld_like_am():
             def _bdr(col_hex: str):
@@ -3160,8 +3582,8 @@ async def main(page: ft.Page):
                         _u()
 
                     try:
-                        if not c.is_connected():
-                            await _v3x_930_aio.wait_for(c.connect(), timeout=10.0)
+                        if _v3x_conn_phase(c) != "ok":
+                            await ensure_online(c, False)
                         texts = []
                         ign = set()
                         for item in targets:
@@ -3221,8 +3643,8 @@ async def main(page: ft.Page):
                             stat_txt.color = "#FBBF24"
                             _u()
                             try:
-                                if not c.is_connected():
-                                    await _v3x_930_aio.wait_for(c.connect(), timeout=10.0)
+                                if _v3x_conn_phase(c) != "ok":
+                                    await ensure_online(c, False)
                                 ge, j_status, err_s = await _v3x_930_real_join_group(c, raw_c, gl)
                                 if j_status == "joined":
                                     joined_g += 1
@@ -3385,6 +3807,7 @@ async def main(page: ft.Page):
             tb = ft.TextField(label="مقصد ارسال", value=st["active_target"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: set_tgt(e.control.value or ""))
             mc, mr = make_toggle("ارسال همزمان به چت‌های تیک‌خورده", f"انتخاب‌شده: {len(st['selected_targets'])} چت", len(st["selected_targets"]) > 1, lambda v: safe_up())
             al_c, al_r = make_toggle("⚡ موتور ضدهنگ در پی‌وی شلوغ (Pipeline)", "کانال‌های موازی مستقل بدون انتظار برای پیام‌های معلق طرف مقابل", st["anti_lag"], lambda v: (st.update({"anti_lag": v}), safe_up()))
+            sp_c, sp_r = make_toggle("🌊 ارسال یکنواخت بدون قطع (ضد-فریز سرور)", "تنظیم خودکار فاصله بین پیام‌ها برای جلوگیری از قفل شدن سرور روی ۲۵/۵۰ پیام", st.get("smooth_pace", True), lambda v: (st.update({"smooth_pace": v}), safe_up()))
             rh_c, rh_r = make_toggle("↩️ پرش خودکار ریپلای (بدون تغییر در متن)", "ارسال دقیق متن شما به عنوان ریپلای روی پیام‌های اخیر", st["reply_hop"], lambda v: (st.update({"reply_hop": v}), safe_up()))
             ni, sl = ft.TextField(label="متن پیام جدید", bgcolor=BG_INPUT, border_color=BORDER_CRIMSON), ft.Text("", size=12, color="#F59E0B", weight=ft.FontWeight.W_600)
 
@@ -3425,6 +3848,7 @@ async def main(page: ft.Page):
                 try: dly = max(0.0, float(st["multi_delay"] or 0.0))
                 except ValueError: dly = 0.0
                 use_al, use_rh = bool(al_r["val"]), bool(rh_r["val"])
+                st["smooth_pace"] = bool(sp_r["val"])
                 rpool = [m["id"] for m in st["recent_messages"][:10] if m.get("id") is not None] if use_rh else None
                 tgts = list(st["selected_targets"].keys()) if (mr["val"] and st["selected_targets"]) else ([(tb.value or "").strip()] if (tb.value or "").strip() else [])
                 msgs = list(st["multi_messages"])
@@ -3456,24 +3880,36 @@ async def main(page: ft.Page):
                                 set_ms(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        if use_al and dly == 0: await asyncio.sleep(wid * 0.02)
-                        while st["multi_running"]:
-                            i = box["idx"]
-                            if i >= total: break
-                            box["idx"] = i + 1
-                            rem = i % (n_t * n_m)
-                            rt = tgts[rem // n_m]
-                            tx = msgs[rem % n_m]
-                            ok = await send_pipeline_msg(c, peers[rt], rt, tx, reps[rt], rpool if n_t == 1 else None, flood_box)
-                            if st.get("platform") == "telegram": await asyncio.sleep(0.2)
-                            if ok: box["done"] += 1
-                            else: box["fail"] += 1
-                            if dly > 0 and box["idx"] < total and st["multi_running"]:
-                                await asyncio.sleep(dly)
-                            elif use_al and rate >= 6 and st["multi_running"]:
-                                await asyncio.sleep(0.02)
-                            else:
-                                await asyncio.sleep(0)
+                        # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
+                        try:
+                            while st["multi_running"]:
+                                i = box["idx"]
+                                if i >= total: break
+                                box["idx"] = i + 1
+                                rem = i % (n_t * n_m)
+                                # پخش پیام‌ها بین کانال‌ها به‌جای رگبار پشت‌سرهم روی یک کانال:
+                                # هر کانال پیام‌هایش را به ترتیب می‌گیرد ولی فاصله بین دو پیام
+                                # هم‌کانال حداقل به اندازه یک دور کامل کانال‌ها می‌شود.
+                                rt = tgts[rem % n_t]
+                                tx = msgs[(rem // n_t) % n_m]
+                                ok = await send_pipeline_msg(c, peers[rt], rt, tx, reps[rt], rpool if n_t == 1 else None, flood_box, run_mode="multi")
+                                if st.get("platform") == "telegram": await asyncio.sleep(0.2)
+                                if ok:
+                                    box["done"] += 1
+                                else:
+                                    if not st["multi_running"]: break
+                                    box["fail"] += 1
+                                if dly > 0 and box["idx"] < total and st["multi_running"]:
+                                    await asyncio.sleep(dly)
+                                else:
+                                    await asyncio.sleep(0)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as _wex:
+                            # خطای یک worker هرگز نباید کل دسته را قطع کند
+                            box["fail"] += 1
+                            st["_last_send_err"] = f"{type(_wex).__name__}: {str(_wex)[:40]}"
+                            st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
 
                     tk = asyncio.create_task(_ui_ticker())
                     workers_cnt = min(rate, total) if use_al else min(4, total)
@@ -3483,7 +3919,8 @@ async def main(page: ft.Page):
                     tk.cancel()
                     _diag = ""
                     if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
-                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}"
+                        _le = f" | {st['_last_send_err']}" if st.get("_last_send_err") else ""
+                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}{_le}"
                     set_ms((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ms(f"❌ خطا: {ex}", RED_NEON)
@@ -3492,8 +3929,11 @@ async def main(page: ft.Page):
 
             async def _tog(e):
                 if st["multi_running"]: st["multi_running"] = False; set_ms("⏳ در حال توقف فوری...", "#F59E0B"); return
+                _old_mt = st.get("_multi_task")
+                if _old_mt is not None and not _old_mt.done():
+                    set_ms("⏳ در حال توقف دسته قبلی؛ چند لحظه صبر کنید...", "#F59E0B"); return
                 st.update({"multi_rounds": ri.value or "10", "multi_rate": rti.value or "10", "multi_delay": di.value or "0", "multi_running": True, "_pause_cnt": 0, "_pause_sec": 0, "_timeout_cnt": 0, "_other_err_cnt": 0, "_last_send_err": ""})
-                ml.value, mb.bgcolor = "⛔ توقف ارسال", RED_DARK; up_ctrl(mb); asyncio.create_task(run_m())
+                ml.value, mb.bgcolor = "⛔ توقف ارسال", RED_DARK; up_ctrl(mb); st["_multi_task"] = asyncio.create_task(run_m())
             async def _add(e):
                 v = (ni.value or "").strip()
                 if v: st["multi_messages"].append(v); ni.value = ""; draw_it(); calc_sum(); safe_up()
@@ -3502,7 +3942,7 @@ async def main(page: ft.Page):
             ab, _ = make_btn("➕ افزودن", _add, height=38, expand=True); sb, _ = make_btn("💾 ذخیره", _sav, bgcolor=RED_DARK, height=38, expand=True)
             mb, ml = make_btn("⛔ توقف ارسال" if st["multi_running"] else "🚀 شروع ارسال چندتایی", _tog, bgcolor=RED_DARK if st["multi_running"] else RED_PRIMARY, height=44)
             draw_it(); calc_sum()
-            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("📨 ارسال چندتایی پرسرعت", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mc, ni, ft.Row(spacing=6, controls=[ab, sb]), icol, ft.Row(spacing=5, controls=[ri, rti, di]), sl, al_c, rh_c, mb, stat]))
+            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("📨 ارسال چندتایی پرسرعت", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mc, ni, ft.Row(spacing=6, controls=[ab, sb]), icol, ft.Row(spacing=5, controls=[ri, rti, di]), sl, al_c, sp_c, rh_c, mb, stat]))
 
         # ==========================================
         # تب ۳: ارسال توربو
@@ -3511,6 +3951,7 @@ async def main(page: ft.Page):
             tb = ft.TextField(label="آیدی یا شناسه مقصد", value=st["active_target"], text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, on_change=lambda e: set_tgt(e.control.value or ""))
             mi = ft.TextField(label="متن پیام توربو", bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
             al_c, al_r = make_toggle("⚡ موتور ضدهنگ در پی‌وی شلوغ (Pipeline)", "کانال‌های موازی مستقل بدون انتظار برای پیام‌های معلق طرف مقابل", st["anti_lag"], lambda v: (st.update({"anti_lag": v}), safe_up()))
+            sp_c, sp_r = make_toggle("🌊 ارسال یکنواخت بدون قطع (ضد-فریز سرور)", "تنظیم خودکار فاصله بین پیام‌ها برای جلوگیری از قفل شدن سرور روی ۲۵/۵۰ پیام", st.get("smooth_pace", True), lambda v: (st.update({"smooth_pace": v}), safe_up()))
             rh_c, rh_r = make_toggle("↩️ پرش خودکار ریپلای (بدون تغییر در متن)", "ارسال دقیق متن شما به عنوان ریپلای روی پیام‌های اخیر", st["reply_hop"], lambda v: (st.update({"reply_hop": v}), safe_up()))
             def _cfg(e): st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0"})
             ci = ft.TextField(label="تعداد کل", value=st["turbo_count"], keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.LEFT, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True, on_change=_cfg)
@@ -3531,6 +3972,7 @@ async def main(page: ft.Page):
                 try: dly = max(0.0, float(st["turbo_delay"] or 0.0))
                 except ValueError: dly = 0.0
                 use_al, use_rh = bool(al_r["val"]), bool(rh_r["val"])
+                st["smooth_pace"] = bool(sp_r["val"])
                 rpool = [m["id"] for m in st["recent_messages"][:10] if m.get("id") is not None] if use_rh else None
                 raw_t, txt = (tb.value or "").strip(), (mi.value or "").strip()
                 rep = st["reply_to_id"] if st["reply_chat_id"] == raw_t else None
@@ -3556,21 +3998,30 @@ async def main(page: ft.Page):
                                 set_ts(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        if use_al and dly == 0: await asyncio.sleep(wid * 0.02)
-                        while st["turbo_running"]:
-                            i = box["idx"]
-                            if i >= total: break
-                            box["idx"] = i + 1
-                            ok = await send_pipeline_msg(c, peer, raw_t, txt, rep, rpool, flood_box)
-                            if st.get("platform") == "telegram": await asyncio.sleep(0.2)
-                            if ok: box["done"] += 1
-                            else: box["fail"] += 1
-                            if dly > 0 and box["idx"] < total and st["turbo_running"]:
-                                await asyncio.sleep(dly)
-                            elif use_al and rate >= 6 and st["turbo_running"]:
-                                await asyncio.sleep(0.02)
-                            else:
-                                await asyncio.sleep(0)
+                        # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
+                        try:
+                            while st["turbo_running"]:
+                                i = box["idx"]
+                                if i >= total: break
+                                box["idx"] = i + 1
+                                ok = await send_pipeline_msg(c, peer, raw_t, txt, rep, rpool, flood_box, run_mode="turbo")
+                                if st.get("platform") == "telegram": await asyncio.sleep(0.2)
+                                if ok:
+                                    box["done"] += 1
+                                else:
+                                    if not st["turbo_running"]: break
+                                    box["fail"] += 1
+                                if dly > 0 and box["idx"] < total and st["turbo_running"]:
+                                    await asyncio.sleep(dly)
+                                else:
+                                    await asyncio.sleep(0)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as _wex:
+                            # خطای یک worker هرگز نباید کل دسته را قطع کند
+                            box["fail"] += 1
+                            st["_last_send_err"] = f"{type(_wex).__name__}: {str(_wex)[:40]}"
+                            st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
 
                     tk = asyncio.create_task(_ui_ticker())
                     workers_cnt = min(rate, total) if use_al else min(4, total)
@@ -3580,7 +4031,8 @@ async def main(page: ft.Page):
                     tk.cancel()
                     _diag = ""
                     if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
-                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}"
+                        _le = f" | {st['_last_send_err']}" if st.get("_last_send_err") else ""
+                        _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}{_le}"
                     set_ts((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ts(f"❌ خطا: {ex}", RED_NEON)
@@ -3590,11 +4042,14 @@ async def main(page: ft.Page):
             async def _tog(e):
                 if st["turbo_running"]: st["turbo_running"] = False; set_ts("⏳ در حال توقف فوری...", "#F59E0B"); return
                 if not (tb.value or "").strip() or not (mi.value or "").strip(): return
+                _old_tt = st.get("_turbo_task")
+                if _old_tt is not None and not _old_tt.done():
+                    set_ts("⏳ در حال توقف دسته قبلی؛ چند لحظه صبر کنید...", "#F59E0B"); return
                 st.update({"turbo_count": ci.value or "100", "turbo_rate": tri.value or "10", "turbo_delay": di.value or "0", "turbo_running": True, "_pause_cnt": 0, "_pause_sec": 0, "_timeout_cnt": 0, "_other_err_cnt": 0, "_last_send_err": ""})
-                tl.value, tbtn.bgcolor = "⛔ توقف توربو", RED_DARK; up_ctrl(tbtn); asyncio.create_task(run_t())
+                tl.value, tbtn.bgcolor = "⛔ توقف توربو", RED_DARK; up_ctrl(tbtn); st["_turbo_task"] = asyncio.create_task(run_t())
 
             tbtn, tl = make_btn("⛔ توقف توربو" if st["turbo_running"] else "🚀 شروع توربو", _tog, bgcolor=RED_DARK if st["turbo_running"] else RED_PRIMARY, height=44)
-            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("🚀 ارسال توربو فوق‌سریع", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mi, ft.Row(spacing=5, controls=[ci, tri, di]), al_c, rh_c, tbtn, stat]))
+            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("🚀 ارسال توربو فوق‌سریع", size=15, weight=ft.FontWeight.BOLD), rep_banner(), tb, mi, ft.Row(spacing=5, controls=[ci, tri, di]), al_c, sp_c, rh_c, tbtn, stat]))
 
         # ==========================================
         # تب ۴: بات کانال (زمان‌بندی پست کلیپ و متن)
@@ -4014,6 +4469,7 @@ async def main(page: ft.Page):
                         asyncio.create_task(_send_bg_cmd(get_client(), text_cmd=f"V3X_GBOT_LEAVE|{rem_cid}"))
                     try:
                         lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
+                        import httpx
                         async with httpx.AsyncClient(timeout=8.0) as http:
                             await http.post(f"{LICENSE_URL.rstrip('/')}/api/group-bot/deactivate", json={"key": lic_k, "hwid": did, "group_id": rem_cid})
                     except Exception:
@@ -4021,22 +4477,28 @@ async def main(page: ft.Page):
 
             async def _activate_group_bot(e):
                 if st.get("platform") == "telegram":
-                    cid = (dd.value or "").strip()
+                    cid = str(st.get("gbot_target_id") or "").strip()
                     if not cid:
-                        set_gbs("لطفاً ابتدا یک گپ تلگرام را از لیست انتخاب کنید.", RED_NEON); return
-                    g_title = next((x["title"] for x in st["dialogs"] if str(x["id"]) == cid), cid)
-                    if any(str(x.get("group_id")) == cid for x in st["active_group_bots"]):
-                        set_gbs(f"بات شیشه‌ای تلگرام هم‌اکنون در «{g_title}» فعال است ✅", "#10B981"); return
-                    btn_act.disabled = True
-                    set_gbs("در حال افزودن بات شیشه‌ای تلگرام به گپ و ادمین کردن...", "#F59E0B")
+                        gb_stat.value, gb_stat.color = "لطفاً ابتدا یک گپ تلگرام را از لیست انتخاب کنید.", RED_NEON
+                        safe_up(); return
+                    g_title = st.get("gbot_target_title") or next((x["title"] for x in st["dialogs"] if str(x["id"]) == cid), cid)
+                    if any(str(x.get("group_id")) == cid for x in st.get("active_group_bots", [])):
+                        gb_stat.value, gb_stat.color = f"بات شیشه‌ای تلگرام هم‌اکنون در «{g_title}» فعال است ✅", "#10B981"
+                        safe_up(); return
+                    try: confirm_gb_btn.disabled = True
+                    except Exception: pass
+                    gb_stat.value, gb_stat.color = "⏳ در حال افزودن بات شیشه‌ای تلگرام به گپ و ادمین کردن...", "#F59E0B"
+                    safe_up()
                     try:
                         cli = get_client()
+                        import httpx
                         async with httpx.AsyncClient(timeout=12.0) as hc:
                             gm = await hc.get(f"https://api.telegram.org/bot{LOCKED_TG_BOT_TOKEN}/getMe")
                             b_user = gm.json()["result"]["username"]
                         bot_ent = await cli.get_entity(f"@{b_user}")
                         bot_inp = await cli.get_input_entity(bot_ent)
                         grp_inp = await cli.get_input_entity(int(cid))
+                        _v3x_load_telegram()
                         try:
                             await cli._cli(_TgInviteToChannelReq(channel=grp_inp, users=[bot_inp]))
                         except Exception:
@@ -4046,10 +4508,15 @@ async def main(page: ft.Page):
                                 pass
                         await asyncio.sleep(0.6)
                         try:
-                            await cli(EditAdminRequest(channel=grp_inp, user_id=bot_inp, admin_rights=ChatAdminRights(), rank="V3X Admin"))
+                            _rights = _TgChatAdminRights(
+                                change_info=True, post_messages=True, edit_messages=True,
+                                delete_messages=True, ban_users=True, invite_users=True,
+                                pin_messages=True, add_admins=False, manage_call=True,
+                            )
+                            await cli._cli(_TgEditAdminReq(channel=grp_inp, user_id=bot_inp, admin_rights=_rights, rank="V3X Admin"))
                         except Exception:
                             pass
-                        st["active_group_bots"].append({
+                        st.setdefault("active_group_bots", []).append({
                             "group_id": cid,
                             "group_title": g_title,
                             "invite_link": f"@{b_user}",
@@ -4058,11 +4525,13 @@ async def main(page: ft.Page):
                         })
                         save_json(_active_paths()[4], st["active_group_bots"])
                         draw_active_gb()
-                        set_gbs(f"✅ بات شیشه‌ای @{b_user} به «{g_title}» اضافه و ادمین شد! در گپ «پنل» یا «پیشی» بفرستید.", "#10B981")
+                        gb_stat.value, gb_stat.color = f"✅ بات شیشه‌ای @{b_user} به «{g_title}» اضافه و ادمین شد! در گپ «پنل» یا «پیشی» بفرستید.", "#10B981"
                     except Exception as ex_tg_gb:
-                        set_gbs(f"❌ خطا در افزودن بات تلگرام: {ex_tg_gb}", RED_NEON)
+                        gb_stat.value, gb_stat.color = f"❌ خطا در افزودن بات تلگرام: {ex_tg_gb}", RED_NEON
                     finally:
-                        btn_act.disabled = False
+                        try: confirm_gb_btn.disabled = False
+                        except Exception: pass
+                        safe_up()
                     return
 
                 from splusthon.tl.functions.channels import EditAdminRequest
@@ -4102,6 +4571,7 @@ async def main(page: ft.Page):
                     lic_k = str(load_json(LIC_FILE, {}).get("key", "")).strip()
                     exp_str = "مطابق اعتبار لایسنس"
                     try:
+                        import httpx
                         async with httpx.AsyncClient(timeout=8.0) as http:
                             resp = await http.post(
                                 f"{LICENSE_URL.rstrip('/')}/api/group-bot/activate",
@@ -4642,8 +5112,14 @@ async def main(page: ft.Page):
                 safe_up()
 
             async def _main_account_autofwd_worker():
+                _me = asyncio.current_task()
+                _prev_fwd_task = st.get("_fwd_task")
+                if _prev_fwd_task is not None and not _prev_fwd_task.done() and _prev_fwd_task is not _me:
+                    return
+                st["_fwd_task"] = _me
                 cycle = 0
-                while st.get("fwd_running"):
+                try:
+                  while st.get("fwd_running"):
                     try:
                         cli = _V3X_950_SmartForwardProxy(get_client())
                         await ensure_online(cli, False)
@@ -4672,16 +5148,28 @@ async def main(page: ft.Page):
                             g_info = st["dialog_entities"].get(gid_s, {})
                             g_peer = g_info.get("input") or g_info.get("entity") or (int(gid_s) if gid_s.lstrip("-").isdigit() else gid_s)
                             try:
+                                # خود _smart_send برای هر تلاش timeout دارد و در انتظار FloodWait
+                                # با fwd_running قابل توقف است؛ timeout بیرونی FloodWait را وسط
+                                # انتظار لغو می‌کرد و باعث می‌شد پیام بعدی هم بلافاصله رد شود.
                                 if msg_obj is not None:
-                                    await asyncio.wait_for(cli.forward_messages(g_peer, msg_obj), timeout=7.0)
+                                    await cli.forward_messages(g_peer, msg_obj)
                                 else:
-                                    await asyncio.wait_for(cli.forward_messages(g_peer, src_mid, src_peer), timeout=7.0)
+                                    await cli.forward_messages(g_peer, src_mid, src_peer)
+                                if not st.get("fwd_running"):
+                                    break
                                 sent_ok += 1
                             except Exception as ex_g:
                                 err_l = str(ex_g).lower()
-                                w_m = re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", err_l)
-                                if w_m:
-                                    await asyncio.sleep(min(int(w_m.group(1)) + 1, 20))
+                                w_m = re.search(r"(?:wait of|flood_wait[_ ]?)\s*(\d+)", err_l)
+                                if w_m or type(ex_g).__name__.lower().startswith("floodwait"):
+                                    w_sec = int(w_m.group(1)) if w_m else int(getattr(ex_g, "seconds", 30) or 30)
+                                    try:
+                                        await send_gate.on_flood(w_sec, gid_s)
+                                    except Exception:
+                                        pass
+                                    _wait_end = time.monotonic() + min(w_sec + 1, 900)
+                                    while st.get("fwd_running") and time.monotonic() < _wait_end:
+                                        await asyncio.sleep(0.5)
                                 elif any(k in err_l for k in ("disconnect", "broken", "reset", "closed", "socket")):
                                     await ensure_online(cli, True)
                                     cli = _V3X_950_SmartForwardProxy(get_client())
@@ -4697,6 +5185,9 @@ async def main(page: ft.Page):
                         if not st.get("fwd_running"):
                             break
                         await asyncio.sleep(1.0)
+                finally:
+                    if st.get("_fwd_task") is _me:
+                        st["_fwd_task"] = None
 
             async def _tog_fwd(e):
                 if st["fwd_running"]:
@@ -4705,6 +5196,12 @@ async def main(page: ft.Page):
                     save_json(FWD_MAIN_CFG_FILE, user_fwd_cfg)
                     fl_lbl.value, fbtn.bgcolor = "🚀 شروع فوروارد خودکار", RED_PRIMARY
                     set_fs("⛔ فوروارد خودکار متوقف شد.", "#F59E0B")
+                    safe_up()
+                    return
+
+                _old_ft = st.get("_fwd_task")
+                if _old_ft is not None and not _old_ft.done():
+                    set_fs("⏳ در حال توقف دور قبلی فوروارد؛ چند لحظه صبر کنید...", "#F59E0B")
                     safe_up()
                     return
 
@@ -4728,11 +5225,13 @@ async def main(page: ft.Page):
                 set_fs(f"🚀 فوروارد خودکار با اکانت شما شروع شد (هر {mins} دقیقه)...", "#10B981")
                 log(f"🔄 فوروارد خودکار با اکانت شما فعال شد (هر {mins} دقیقه) ✅", "#10B981")
                 safe_up()
-                asyncio.create_task(_main_account_autofwd_worker())
+                st["_fwd_task"] = asyncio.create_task(_main_account_autofwd_worker())
 
             if st.get("fwd_running") and not st.get("_fwd_autoresumed"):
-                st["_fwd_autoresumed"] = True
-                asyncio.create_task(_main_account_autofwd_worker())
+                _autofw_t = st.get("_fwd_task")
+                if _autofw_t is None or _autofw_t.done():
+                    st["_fwd_autoresumed"] = True
+                    st["_fwd_task"] = asyncio.create_task(_main_account_autofwd_worker())
 
             rel_fwd_b, _ = make_btn("🔄 دریافت چت‌ها", _load_fwd_dialogs, bgcolor=RED_DARK, height=34)
             flt_all_b, _ = make_btn("همه", bind_async(_set_fwd_flt, "all"), bgcolor=BG_INPUT, height=32, expand=True)
@@ -4937,6 +5436,7 @@ def _v3x_run_ota_if_available():
         import threading as _ota_thr
         def _bg_fetch():
             try:
+                time.sleep(6.0)  # OTA فقط بعد از باز شدن کامل پنجره و اتصال اولیه
                 import ssl as _ota_ssl
                 ctx = _ota_ssl._create_unverified_context()
                 cache_p = os.path.join(STORAGE_DIR, "v3x_ota_cached.py")
