@@ -26,6 +26,157 @@ RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#
 BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#FFFFFF", "#CBD5E1"
 TEHRAN_TZ = datetime.timezone(datetime.timedelta(hours=3, minutes=30))
 
+# === V3X_RGB_THEME_BEGIN ===
+# تم زنده RGB: فقط رنگ‌ها به‌آرامی بین ۱۰ رنگ طیف تغییر می‌کنند؛ هیچ شکل/آیکون/چیدمانی تغییر نمی‌کند.
+_V3X_RGB_CYCLE_SEC = 72.0   # یک دور کامل ۱۰ رنگ در ۷۲ ثانیه (هر رنگ ~۷.۲ ثانیه)
+_V3X_RGB_TICK_SEC = 0.65
+_V3X_RGB_BASE_ROLES = {
+    "primary": "#DC2626", "dark": "#991B1B", "dark2": "#881337", "neon": "#FF1E42",
+    "light": "#EF4444", "border": "#450A0A", "deep_border": "#7F1D1D",
+    "galaxy": "#030306", "card": "#0A0A12", "surface": "#14141B", "surface2": "#121217",
+    "input": "#12121D", "sel_bg": "#1C0A10", "off_bg": "#180A10", "off_btn_bg": "#26080E",
+}
+_V3X_RGB_CURRENT = {k: v.upper() for k, v in _V3X_RGB_BASE_ROLES.items()}
+_V3X_RGB_STATE = {"started": time.monotonic(), "task": None, "last_tick": 0.0}
+
+def _v3x_hsv_hex(h, s, v):
+    import colorsys
+    r, g, b = colorsys.hsv_to_rgb((h % 360.0) / 360.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return f"#{int(round(r * 255)):02X}{int(round(g * 255)):02X}{int(round(b * 255)):02X}"
+
+def _v3x_theme_palette(hue):
+    h = hue % 360.0
+    return {
+        "primary": _v3x_hsv_hex(h, 0.80, 0.80),
+        "dark": _v3x_hsv_hex(h, 0.72, 0.44),
+        "dark2": _v3x_hsv_hex(h, 0.68, 0.36),
+        "neon": _v3x_hsv_hex(h, 0.82, 1.00),
+        "light": _v3x_hsv_hex(h, 0.58, 0.96),
+        "border": _v3x_hsv_hex(h, 0.68, 0.25),
+        "deep_border": _v3x_hsv_hex(h, 0.70, 0.34),
+        "galaxy": _v3x_hsv_hex(h, 0.40, 0.026),
+        "card": _v3x_hsv_hex(h, 0.38, 0.058),
+        "surface": _v3x_hsv_hex(h, 0.36, 0.078),
+        "surface2": _v3x_hsv_hex(h, 0.38, 0.065),
+        "input": _v3x_hsv_hex(h, 0.34, 0.108),
+        "sel_bg": _v3x_hsv_hex(h, 0.45, 0.115),
+        "off_bg": _v3x_hsv_hex(h, 0.42, 0.130),
+        "off_btn_bg": _v3x_hsv_hex(h, 0.44, 0.155),
+    }
+
+_V3X_RGB_COLOR_ATTRS = (
+    "color", "bgcolor", "border_color", "focused_border_color", "disabled_border_color",
+    "icon_color", "text_color", "fill_color", "cursor_color", "selection_color",
+    "label_color", "check_color", "active_color",
+)
+_V3X_RGB_CHILD_ATTRS = (
+    "controls", "content", "actions", "leading", "title", "subtitle", "trailing",
+    "header", "footer", "body", "drawer", "appbar", "navigation_bar", "bottom_app_bar",
+    "floating_action_button", "overlay", "border", "focused_border", "disabled_border",
+    "error_border", "label_style", "text_style", "hint_style", "helper_style",
+    "error_style", "counter_style", "prefix_style", "suffix_style", "title_text_style",
+    "tooltip_style", "top", "right", "bottom", "left",
+)
+
+def _v3x_recolor_control_tree(obj, mapping, seen):
+    if obj is None or isinstance(obj, (str, bytes, int, float, bool)):
+        return
+    if isinstance(obj, (list, tuple, set)):
+        for item in obj:
+            _v3x_recolor_control_tree(item, mapping, seen)
+        return
+    oid = id(obj)
+    if oid in seen:
+        return
+    seen.add(oid)
+    for attr in _V3X_RGB_COLOR_ATTRS:
+        try:
+            val = getattr(obj, attr, None)
+        except Exception:
+            continue
+        if isinstance(val, str):
+            nv = mapping.get(val.upper())
+            if nv and nv != val:
+                try:
+                    setattr(obj, attr, nv)
+                except Exception:
+                    pass
+    for attr in _V3X_RGB_CHILD_ATTRS:
+        try:
+            val = getattr(obj, attr, None)
+        except Exception:
+            continue
+        if val is None or isinstance(val, (str, bytes, int, float, bool)):
+            continue
+        _v3x_recolor_control_tree(val, mapping, seen)
+
+def _v3x_rgb_apply_tick(page=None, hue_override=None):
+    global BG_GALAXY, BG_CARD, BG_INPUT, RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT, BORDER_CRIMSON, BORDER_ACTIVE
+    now = time.monotonic()
+    if hue_override is not None:
+        hue = float(hue_override) % 360.0
+    else:
+        hue = ((now - _V3X_RGB_STATE["started"]) * (360.0 / _V3X_RGB_CYCLE_SEC)) % 360.0
+    new_pal = _v3x_theme_palette(hue)
+    mapping = {}
+    for role, old_hex in _V3X_RGB_CURRENT.items():
+        mapping[str(old_hex).upper()] = new_pal[role]
+    for role, base_hex in _V3X_RGB_BASE_ROLES.items():
+        mapping[str(base_hex).upper()] = new_pal[role]
+    RED_PRIMARY = new_pal["primary"]
+    RED_DARK = new_pal["dark"]
+    RED_NEON = new_pal["neon"]
+    RED_LIGHT = new_pal["light"]
+    BORDER_ACTIVE = new_pal["light"]
+    BORDER_CRIMSON = new_pal["border"]
+    BG_GALAXY = new_pal["galaxy"]
+    BG_CARD = new_pal["card"]
+    BG_INPUT = new_pal["input"]
+    _V3X_RGB_CURRENT.clear()
+    _V3X_RGB_CURRENT.update(new_pal)
+    _V3X_RGB_STATE["last_tick"] = now
+    if page is not None:
+        try:
+            seen = set()
+            for ctrl in list(getattr(page, "controls", None) or []):
+                _v3x_recolor_control_tree(ctrl, mapping, seen)
+            for ctrl in list(getattr(page, "overlay", None) or []):
+                _v3x_recolor_control_tree(ctrl, mapping, seen)
+            try:
+                page.bgcolor = BG_GALAXY
+            except Exception:
+                pass
+        except Exception:
+            pass
+    return new_pal
+
+async def _v3x_rgb_theme_loop(page):
+    while True:
+        await asyncio.sleep(_V3X_RGB_TICK_SEC)
+        try:
+            if getattr(page, "_v3x_closed", False):
+                break
+            _v3x_rgb_apply_tick(page)
+            page.update()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+def _v3x_start_rgb_theme(page):
+    _V3X_RGB_STATE["started"] = time.monotonic()
+    old = _V3X_RGB_STATE.get("task")
+    if old is not None and not old.done():
+        try:
+            old.cancel()
+        except Exception:
+            pass
+    try:
+        _V3X_RGB_STATE["task"] = asyncio.create_task(_v3x_rgb_theme_loop(page))
+    except Exception:
+        _V3X_RGB_STATE["task"] = None
+# === V3X_RGB_THEME_END ===
+
 STORAGE_DIR = os.getenv("FLET_APP_STORAGE_DATA") or tempfile.gettempdir()
 os.makedirs(STORAGE_DIR, exist_ok=True)
 DEV_FILE, LIC_FILE, SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_dev.txt"), os.path.join(STORAGE_DIR, "v3x_lic.json"), os.path.join(STORAGE_DIR, "v3x_splus")
@@ -1594,7 +1745,11 @@ def prebuild_kick_callers(c, peer_cands: list) -> list:
             callers.append((f"{mn}_obj_{idx_p}", lambda u_obj, u_id, f=fn, pr=p: f(pr, u_obj)))
     return callers
 
-def make_btn(label: str, on_click, bgcolor: str = RED_PRIMARY, color: str = TEXT_WHITE, height: int = 40, kind: str = "filled", expand: bool = False):
+def make_btn(label: str, on_click, bgcolor: str | None = None, color: str | None = None, height: int = 40, kind: str = "filled", expand: bool = False):
+    if bgcolor is None:
+        bgcolor = RED_PRIMARY
+    if color is None:
+        color = TEXT_WHITE
     lbl = ft.Text(label, color=color, weight=ft.FontWeight.W_600, size=12)
     if kind == "outlined": return (getattr(ft, "OutlinedButton", None) or ft.ElevatedButton)(content=lbl, on_click=on_click, height=height, expand=expand), lbl
     if kind == "text": return (getattr(ft, "TextButton", None) or ft.ElevatedButton)(content=lbl, on_click=on_click, expand=expand), lbl
@@ -1708,47 +1863,53 @@ def _v3x_classify_send_error(ex) -> str:
 
 
 class _V3XSendGate:
-    """دروازه سراسری ارسال برای همه ارسال‌های سریالی (چندتایی/توربو):
+    """دروازه سراسری ارسال رگباری (چندتایی/توربو):
 
-    * فاصله زمانی یکنواخت بین شروع همه پیام‌ها (جلوگیری از رگبار همزمان چند worker)
-    * فاصله جداگانه برای هر مقصد (جلوگیری از FloodWait روی یک چت/کانال)
+    * هیچ فاصله‌گذاری مصنوعی بین پیام‌ها اعمال نمی‌شود؛ سرعت را تنظیم خود کاربر
+      (تعداد کانال/worker همزمان و تاخیر) تعیین می‌کند تا ارسال مثل قبل رگباری و پرسرعت باشد.
     * FloodWait مشترک: به محض دیدن محدودیت، همه workerها تا پایان کامل زمان اعلام‌شده
-      سرور (+۱ ثانیه حاشیه) متوقف می‌شوند؛ نه خواب جداگانه هر worker
-    * یادگیری خودکار و ماندگار: پس از هر FloodWait فاصله امن افزایش و در فایل ذخیره می‌شود
-      تا در اجراهای بعدی همان محدودیت دوباره رخ ندهد.
+      سرور (+۱ ثانیه حاشیه) متوقف و بعد با همان سرعت ادامه می‌دهند؛ نه خواب طولانی هر worker.
+    * یادگیری بسیار سبک و ماندگار: پس از FloodWait فقط حداکثر ۱۲ میلی‌ثانیه فاصله شروع
+      ذخیره می‌شود (سقف ۸۳ پیام/ثانیه) تا هم سرعت رگباری حفظ شود هم شروع همزمان کمی پخش شود.
     """
+
+    _CFG_VER = 2
 
     def __init__(self):
         self._lock = asyncio.Lock()
         self._cfg_path = os.path.join(STORAGE_DIR, "v3x_pace.json")
         saved = load_json(self._cfg_path, {})
+        if not isinstance(saved, dict) or saved.get("ver") != self._CFG_VER:
+            # فایل قدیمی نسخه‌ای که فاصله‌های چندثانیه‌ای ذخیره کرده بود نادیده گرفته می‌شود
+            saved = {}
         try:
-            gap = float(saved.get("gap", 0.25))
+            gap = float(saved.get("gap", 0.0))
         except Exception:
-            gap = 0.25
+            gap = 0.0
         try:
-            floor = float(saved.get("floor", 0.20))
+            floor = float(saved.get("floor", 0.0))
         except Exception:
-            floor = 0.20
-        self.gap = min(max(gap, 0.16), 6.0)
-        self.floor = min(max(floor, 0.16), self.gap)
+            floor = 0.0
+        self.gap = min(max(gap, 0.0), 0.012)
+        self.floor = min(max(floor, 0.0), self.gap)
         try:
             self.last_flood = float(saved.get("last_flood", 0.0) or 0.0)
         except Exception:
             self.last_flood = 0.0
-        # اگر همین چند دقیقه پیش محدودیت خورده بود، محتاط‌تر شروع کن
+        # اگر همین چند دقیقه پیش محدودیت خورده بود، فقط اندکی (۶ms) شروع‌ها پخش می‌شوند
         if self.last_flood and (time.time() - self.last_flood) < 1800:
-            self.gap = min(6.0, max(self.gap, self.floor * 1.1))
+            self.gap = min(0.012, max(self.gap, 0.006))
         self.flood_until = 0.0
         self.next_global = 0.0
         self.peer_next = {}
-        self.peer_gap = 0.40
+        self.peer_gap = 0.0
         self.ok_streak = 0
         self.flood_events = 0
 
     def _save_locked(self):
         try:
             save_json(self._cfg_path, {
+                "ver": self._CFG_VER,
                 "gap": round(self.gap, 4),
                 "floor": round(self.floor, 4),
                 "last_flood": self.last_flood,
@@ -1760,7 +1921,7 @@ class _V3XSendGate:
     def effective_gap(self, smooth: bool = True) -> float:
         if smooth:
             return self.gap
-        return max(0.08, self.gap * 0.5)
+        return 0.0
 
     async def wait_turn(self, peer_key: str, is_running, smooth: bool = True) -> bool:
         """تا فراهم‌شدن نوبت این پیام صبر می‌کند؛ اگر ارسال متوقف شد False برمی‌گرداند."""
@@ -1776,8 +1937,10 @@ class _V3XSendGate:
                     gap_now = self.effective_gap(smooth)
                     target = max(self.next_global, self.peer_next.get(pkey, 0.0))
                     if target <= now + 0.0005:
-                        self.next_global = now + gap_now
-                        self.peer_next[pkey] = now + max(gap_now, self.peer_gap)
+                        if gap_now > 0:
+                            self.next_global = now + gap_now
+                        if self.peer_gap > 0:
+                            self.peer_next[pkey] = now + max(gap_now, self.peer_gap)
                         if len(self.peer_next) > 500:
                             cut = now - 10.0
                             self.peer_next = {k: v for k, v in self.peer_next.items() if v > cut}
@@ -1786,7 +1949,7 @@ class _V3XSendGate:
             await asyncio.sleep(delay)
 
     async def on_flood(self, seconds, peer_key: str = ""):
-        """ثبت FloodWait: توقف کامل همه ارسال‌ها + افزایش فاصله امن. خروجی: (w, episode_new, remaining)"""
+        """ثبت FloodWait: توقف کامل همه ارسال‌ها تا پایان محدودیت. خروجی: (w, episode_new, remaining)"""
         try:
             w = float(seconds)
         except Exception:
@@ -1802,14 +1965,15 @@ class _V3XSendGate:
                 self.flood_until = until
             if new_episode:
                 self.flood_events += 1
-                # سطح امن جدید هرگز پایین‌تر از فاصله‌ای که به FloodWait منجر شد نمی‌رود
-                self.floor = min(6.0, max(self.floor, self.gap * 1.12))
-                self.gap = min(6.0, max(self.gap * 1.45 + 0.02, self.floor))
+                # فقط فاصله شروع بسیار کوچک (حداکثر ۱۲ms) حفظ می‌شود؛ توقف اصلی همان FloodWait است
+                self.floor = min(0.012, max(self.floor, 0.003))
+                self.gap = min(0.012, max(self.gap * 1.3 + 0.002, self.floor))
                 self.ok_streak = 0
                 self.last_flood = time.time()
                 self._save_locked()
             pkey = str(peer_key or "")
-            self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until + self.gap * 2.0)
+            if pkey:
+                self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until + self.gap * 2.0)
             return w, new_episode, max(0.0, self.flood_until - now)
 
     async def on_success(self):
@@ -1881,6 +2045,7 @@ async def main(page: ft.Page):
     send_gate = _V3XSendGate()
     _V3X_GOD_STATE["send_gate"] = send_gate
     _V3X_GOD_STATE["fwd_alive"] = lambda: bool(st.get("fwd_running"))
+    _v3x_start_rgb_theme(page)
 
     file_picker = None
     def _on_file_picked(e):
@@ -3880,6 +4045,8 @@ async def main(page: ft.Page):
 
                     async def _worker(wid: int):
                         # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
+                        if use_al and dly == 0:
+                            await asyncio.sleep(wid * 0.03)
                         try:
                             while st["multi_running"]:
                                 i = box["idx"]
@@ -3998,6 +4165,8 @@ async def main(page: ft.Page):
 
                     async def _worker(wid: int):
                         # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
+                        if use_al and dly == 0:
+                            await asyncio.sleep(wid * 0.03)
                         try:
                             while st["turbo_running"]:
                                 i = box["idx"]
