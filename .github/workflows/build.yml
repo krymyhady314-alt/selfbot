@@ -396,7 +396,7 @@ jobs:
               "nturl2path.pyc", "_py_abc.pyc", "statistics.pyc", "fractions.pyc",
               "numbers.pyc", "_pylong.pyc", "_pyio.pyc", "pickletools.pyc",
               "configparser.pyc", "zipfile.pyc", "zipfile", "_sysconfigdata__linux_.pyc",
-              "sysconfig.pyc", "_pydatetime.pyc", "stringprep.pyc", "glob.pyc",
+              "sysconfig.pyc", "_pydatetime.pyc", "glob.pyc",
               "graphlib.pyc", "csv.pyc", "pprint.pyc", "socketserver.pyc",
           }
           DROP_EXTRA_BUNDLE = {
