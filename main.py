@@ -1927,10 +1927,10 @@ class _V3XSendGate:
 
     _CFG_VER = 6
     # سرعت پایه امن (بیشترین سرعت مجاز حالت یکنواخت؛ تست/کالیبراسیون تندتر انجام نمی‌شود)
-    _DEFAULT_PEER_GAP = 1.0
-    _DEFAULT_SMOOTH_GLOBAL = 0.4
-    _MIN_PEER_GAP = 1.0
-    _MIN_SMOOTH_GLOBAL = 0.4
+    _DEFAULT_PEER_GAP = 0.143
+    _DEFAULT_SMOOTH_GLOBAL = 0.143
+    _MIN_PEER_GAP = 0.143
+    _MIN_SMOOTH_GLOBAL = 0.143
     _MAX_PEER_GAP = 10.0
     _MAX_SMOOTH_GLOBAL = 5.0
     _OK_STEP = 8
