@@ -19,7 +19,7 @@ for _cls, _attrs in (
                     setattr(_low, _k, getattr(_obj, _k))
 
 APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.5", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
-ADMIN_LOCK_PIN = "Hadi2026
+ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
 RED_PRIMARY, RED_DARK, RED_NEON, RED_LIGHT = "#DC2626", "#991B1B", "#FF1E42", "#EF4444"
