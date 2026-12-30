@@ -714,7 +714,7 @@ jobs:
 
           def patch_gradle_abi(gradle_path):
               text = gradle_path.read_text(encoding="utf-8")
-              new_text = re.sub(r"abiFilters\s+[^\n]+", "abiFilters 'arm64-v8a'", text)
+              new_text = re.sub(r"^([ \t]*)abiFilters[ \t]+[^\n]+", r"\1abiFilters 'arm64-v8a'", text, flags=re.MULTILINE)
               if new_text != text:
                   gradle_path.write_text(new_text, encoding="utf-8")
                   print("Patched abiFilters:", gradle_path, flush=True)
