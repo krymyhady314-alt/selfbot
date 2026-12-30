@@ -1348,14 +1348,11 @@ class _V3X_950_SmartForwardProxy:
                                 if kind == "forbidden":
                                     raise
                                 if kind in ("flood", "transport429"):
-                                    wait_s = _v3x_extract_flood_seconds(ex) if kind == "flood" else min(20.0, 2.0 * (2 ** min(_attempt, 4)))
+                                    wait_s = _v3x_extract_flood_seconds(ex) if kind == "flood" else 0.5
                                     if wait_s is None:
-                                        wait_s = 5.0
-                                    if gate is not None:
-                                        try: await gate.on_flood(wait_s, str(t_cand))
-                                        except Exception: pass
-                                    else:
-                                        await _v3x_950_aio.sleep(min(wait_s, 30.0))
+                                        wait_s = 0.5
+                                    wait_s = min(float(wait_s), 0.5)
+                                    await _v3x_950_aio.sleep(wait_s)
                                     if kind == "transport429" and callable(ensure_hook):
                                         try: await ensure_hook(real, False)
                                         except Exception: pass
