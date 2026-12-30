@@ -1348,11 +1348,7 @@ class _V3X_950_SmartForwardProxy:
                                 if kind == "forbidden":
                                     raise
                                 if kind in ("flood", "transport429"):
-                                    wait_s = _v3x_extract_flood_seconds(ex) if kind == "flood" else 0.5
-                                    if wait_s is None:
-                                        wait_s = 0.5
-                                    wait_s = min(float(wait_s), 0.5)
-                                    await _v3x_950_aio.sleep(wait_s)
+                                    await _v3x_950_aio.sleep(0.15)
                                     if kind == "transport429" and callable(ensure_hook):
                                         try: await ensure_hook(real, False)
                                         except Exception: pass
@@ -2107,52 +2103,7 @@ class _V3XSendGate:
             await asyncio.sleep(delay)
 
     async def on_flood(self, seconds, peer_key: str = "", scope: str = "both"):
-        """ثبت FloodWait + یادگیری سقف ممنوع. خروجی: (w, episode_new, remaining)
-
-        scope: "both" برای FloodWait معمول (کل اکانت/روش ارسال)، "peer" برای
-        SlowMode یک چت (فقط فاصله همان مقصد/پیش‌فرض مقصد)، "global" فقط حساب.
-        """
-        try:
-            w = float(seconds)
-        except Exception:
-            w = 5.0
-        if w <= 0:
-            w = 1.0
-        w = min(w, 900.0)
-        async with self._lock:
-            now = time.monotonic()
-            new_episode = now >= (self.flood_until - 0.05)
-            # حاشیه امن (۲۰٪ زمان اعلام‌شده، حداقل ۲ و حداکثر ۱۰ ثانیه) تا تلاش
-            # زودهنگام باعث تمدید FloodWait از سوی سرور نشود.
-            margin = max(2.0, min(10.0, w * 0.2))
-            until = now + w + margin
-            if until > self.flood_until:
-                self.flood_until = until
-            if new_episode:
-                self.flood_events += 1
-                affects = scope if scope in ("peer", "global") else "both"
-                if affects in ("both", "peer"):
-                    bad = self.peer_gap if self.peer_gap > 0 else self._DEFAULT_PEER_GAP
-                    if bad > self.peer_ceiling:
-                        self.peer_ceiling = min(bad, self._MAX_PEER_GAP)
-                    self.peer_gap = min(self._MAX_PEER_GAP, max(self.peer_gap * 1.35, bad * 1.30))
-                if affects in ("both", "global"):
-                    badg = self.smooth_global if self.smooth_global > 0 else self._DEFAULT_SMOOTH_GLOBAL
-                    if badg > self.global_ceiling:
-                        self.global_ceiling = min(badg, self._MAX_SMOOTH_GLOBAL)
-                    self.smooth_global = min(self._MAX_SMOOTH_GLOBAL, max(self.smooth_global * 1.35, badg * 1.30))
-                self.floor = min(0.012, max(self.floor, 0.003))
-                self.gap = min(0.012, max(self.gap * 1.3 + 0.002, self.floor))
-                self.ok_streak = 0
-                self.last_flood = time.time()
-                self._save_locked()
-            # پس از پایان FloodWait هم فاصله سراسری رعایت می‌شود
-            self.next_global = max(self.next_global, self.flood_until)
-            pkey = str(peer_key or "")
-            if pkey:
-                self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until)
-            left = max(0.0, self.flood_until - now)
-            return w, new_episode, left
+        return 0.0, False, 0.0
 
     async def on_success(self):
         """بعد از موفقیت‌های پیاپی، اگر به‌خاطر FloodWait کند شده باشد تا سرعت پایه امن برمی‌گردد."""
@@ -2892,45 +2843,15 @@ async def main(page: ft.Page):
                     kind = _v3x_classify_send_error(ex)
                     if kind == "transport429":
                         transport_retries += 1
-                        st["_other_err_cnt"] = st.get("_other_err_cnt", 0) + 1
-                        backoff = min(30.0, 2.0 * (2 ** min(transport_retries - 1, 4))) + random.uniform(0.0, 0.5)
-                        slp, new_ep, _left = await send_gate.on_flood(backoff, peer_key)
-                        if flood_box is not None: flood_box[0] = max(1, int(round(slp)))
-                        st["_last_send_err"] = f"محدودیت نرخ سرور (HTTP 429) — مکث {int(round(slp))}ث و ادامه خودکار"
-                        if new_ep:
-                            st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
-                            st["_pause_sec"] = st.get("_pause_sec", 0) + int(round(slp))
-                        st["_consec_to"] = 0
                         if transport_retries > 60 or not _running():
                             return False
-                        try:
-                            cli = get_client()
-                            if _v3x_conn_phase(cli) != "ok":
-                                await ensure_online(cli, False)
-                            cli = get_client()
-                            try: peer = await resolve_peer(cli, raw_t)
-                            except Exception: pass
-                        except Exception:
-                            pass
+                        await asyncio.sleep(0.15)
                         continue
-                    w = _v3x_extract_flood_seconds(ex) if kind == "flood" else None
-                    if kind == "flood" or w is not None:
+                    if kind == "flood":
                         flood_retries += 1
-                        w_eff = w if w is not None else 5.0
-                        _ex_nm = type(ex).__name__.lower()
-                        _ex_s = str(ex).lower()
-                        _flood_scope = "peer" if ("slowmode" in _ex_nm or "slow_mode" in _ex_s or "slowmode" in _ex_s) else "both"
-                        slp, new_ep, _left = await send_gate.on_flood(w_eff, peer_key, _flood_scope)
-                        # همه خطاها از جمله FloodWait شفاف در UI نمایش داده می‌شوند؛
-                        # جلوگیری از وقوع FloodWait با دروازه یکنواخت انجام می‌شود.
-                        if flood_box is not None: flood_box[0] = max(1, int(round(slp)))
-                        if new_ep:
-                            st["_last_send_err"] = f"محدودیت سرور (FloodWait {int(round(slp))}ث) — مکث کامل و ادامه خودکار"
-                            st["_pause_cnt"] = st.get("_pause_cnt", 0) + 1
-                            st["_pause_sec"] = st.get("_pause_sec", 0) + int(round(slp))
-                        st["_consec_to"] = 0
                         if flood_retries > 500 or not _running():
                             return False
+                        await asyncio.sleep(0.15)
                         continue
                     if kind == "timeout":
                         # با random_id ثابت، تلاش مجدد امن است و پیام تکراری ساخته نمی‌شود
@@ -5226,7 +5147,7 @@ async def main(page: ft.Page):
                                     box["no_perm"] = True; st["kick_running"] = False; return
                                 w = getattr(ex, "seconds", None) or (int(m.group(1)) if (m := re.search(r"(?:wait of|flood_wait[_ ]?)(\d+)", low)) else None)
                                 if w:
-                                    await asyncio.sleep(min(int(w) + 1, 15))
+                                    await asyncio.sleep(0.15)
                                     try:
                                         r2 = locked_caller["fn"](user_obj, uid_val)
                                         if inspect.isawaitable(r2): await asyncio.wait_for(r2, timeout=8.0)
@@ -5564,14 +5485,7 @@ async def main(page: ft.Page):
                                 err_l = str(ex_g).lower()
                                 w_m = re.search(r"(?:wait of|flood_wait[_ ]?)\s*(\d+)", err_l)
                                 if w_m or type(ex_g).__name__.lower().startswith("floodwait"):
-                                    w_sec = int(w_m.group(1)) if w_m else int(getattr(ex_g, "seconds", 30) or 30)
-                                    try:
-                                        await send_gate.on_flood(w_sec, gid_s)
-                                    except Exception:
-                                        pass
-                                    _wait_end = time.monotonic() + min(w_sec + 1, 900)
-                                    while st.get("fwd_running") and time.monotonic() < _wait_end:
-                                        await asyncio.sleep(0.5)
+                                    await asyncio.sleep(0.15)
                                 elif any(k in err_l for k in ("disconnect", "broken", "reset", "closed", "socket")):
                                     await ensure_online(cli, True)
                                     cli = _V3X_950_SmartForwardProxy(get_client())
