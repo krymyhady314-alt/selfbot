@@ -222,6 +222,9 @@ DEV_FILE, LIC_FILE, SESSION_PATH = os.path.join(STORAGE_DIR, "v3x_dev.txt"), os.
 SAVED_MSGS_FILE, CLOCK_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_saved_msgs.json"), os.path.join(STORAGE_DIR, "v3x_clock_cfg.json")
 FWD_SESSION_PATH, FWD_META_FILE = os.path.join(STORAGE_DIR, "v3x_fwd_locked"), os.path.join(STORAGE_DIR, "v3x_fwd_meta.json")
 CHAN_SCHED_FILE, GRP_BOT_FILE = os.path.join(STORAGE_DIR, "v3x_chan_sched.json"), os.path.join(STORAGE_DIR, "v3x_grp_bot.json")
+EDIT_MSG_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_edit_msg_cfg.json")
+ENEMY_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_enemy_cfg.json")
+OFFLINE_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_offline_cfg.json")
 
 def bind_async(fn, *args):
     async def _h(e): await fn(e, *args)
@@ -430,6 +433,9 @@ TG_SAVED_MSGS_FILE = os.path.join(STORAGE_DIR, "v3x_tg_saved_msgs.json")
 TG_CLOCK_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_tg_clock_cfg.json")
 TG_CHAN_SCHED_FILE = os.path.join(STORAGE_DIR, "v3x_tg_chan_sched.json")
 TG_GRP_BOT_FILE = os.path.join(STORAGE_DIR, "v3x_tg_grp_bot.json")
+TG_EDIT_MSG_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_tg_edit_msg_cfg.json")
+TG_ENEMY_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_tg_enemy_cfg.json")
+TG_OFFLINE_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_tg_offline_cfg.json")
 
 class _V3XTelegramCompatClient:
     """لایه سازگار ۱۰۰٪ با SoroushClient تا کل UI، سرعت و امکانات برنامه روی تلگرام عیناً اجرا شود"""
@@ -515,6 +521,17 @@ class _V3XTelegramCompatClient:
         if rep is not None:
             return await self._cli.send_message(entity, message, reply_to=int(rep))
         return await self._cli.send_message(entity, message)
+
+    async def edit_message(self, entity, message=None, text=None, **kwargs):
+        if isinstance(entity, str) and entity.lstrip("-").isdigit():
+            entity = int(entity)
+        return await self._cli.edit_message(entity, message, text, **kwargs)
+
+    def add_event_handler(self, callback, event=None):
+        return self._cli.add_event_handler(callback, event)
+
+    def remove_event_handler(self, callback, event=None):
+        return self._cli.remove_event_handler(callback, event)
 
     async def send_file(self, entity, file, **kwargs):
         if isinstance(entity, str) and entity.lstrip("-").isdigit():
@@ -1506,14 +1523,29 @@ def notify_android(cmd: str):
     try: asyncio.get_running_loop().run_in_executor(None, _p)
     except Exception: _p()
 
+_V3X_CLOCK_FONTS = {
+    "normal": "0123456789",
+    "bold": "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗",
+    "mono": "𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿",
+    "double": "𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡",
+    "sans": "𝟢𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪𝟫",
+    "sans_bold": "𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵",
+    "fullwidth": "０１２３４５６７８９",
+    "circled": "⓪①②③④⑤⑥⑦⑧⑨",
+    "super": "⁰¹²³⁴⁵⁶⁷⁸⁹",
+    "sub": "₀₁₂₃₄₅₆₇₈₉",
+    "persian": "۰۱۲۳۴۵۶۷۸۹",
+    "arabic": "٠١٢٣٤٥٦٧٨٩",
+}
+
 def format_clock(style: str = "bold") -> str:
     raw = datetime.datetime.now(TEHRAN_TZ).strftime("%H:%M")
-    if style == "bold": return raw.translate(str.maketrans("0123456789", "𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗"))
-    if style == "mono": return raw.translate(str.maketrans("0123456789", "𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿"))
-    return raw
+    digits = _V3X_CLOCK_FONTS.get(style) or _V3X_CLOCK_FONTS["bold"]
+    return raw.translate(str.maketrans("0123456789", digits))
 
 def strip_clock(name: str) -> str:
-    return re.sub(r"\s*[\|•\-–—]?\s*[0-9𝟎-𝟗𝟶-𝟿]{2}:[0-9𝟎-𝟗𝟶-𝟿]{2}\s*$", "", (name or "").strip()).strip()
+    _all_digits = re.escape("".join(_V3X_CLOCK_FONTS.values()))
+    return re.sub(rf"\s*[\|•\-–—]?\s*[{_all_digits}]{{1,2}}:[{_all_digits}]{{2}}\s*$", "", (name or "").strip()).strip()
 
 def clean_key(raw: str) -> str:
     txt = re.sub(r"[\u200b-\u200f\ufeff`\"'\s]", "", str(raw or "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩–—−", "01234567890123456789---")))
@@ -2138,6 +2170,75 @@ class _V3XSendGate:
                     self._save_locked()
 # === V3X_STABLE_SEND_GATE_END ===
 
+# === V3X_EDIT_MSG_BEGIN ===
+# قابلیت «ادیت پیام» (فقط Ultra): هر پیام خروجی کاربر چند بار با تغییر کوچک
+# شبیه متن اصلی ادیت می‌شود و آخرین ادیت دقیقاً متن اصلی است.
+_V3X_EDIT_MSG_DEFAULTS = {"enabled": False, "edit_count": 5, "edit_interval_sec": 0.5, "heart_enabled": False}
+_V3X_HEARTS = ("❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💖", "💗", "💓")
+_V3X_ENEMY_DEFAULTS = {"enabled": False, "reply_messages": [], "enemies": {}}
+_V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
+_V3X_EDIT_MSG_SUFFIXES = (".", " .", "..", " ..", "...", " ...")
+
+def _v3x_edit_msg_parse_number(raw, fallback):
+    try:
+        s = str(raw).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        s = s.strip().replace(",", ".").replace("٫", ".")
+        s = re.sub(r"[^0-9.\-]", "", s)
+        return float(s) if s not in ("", "-", ".", "-.") else float(fallback)
+    except Exception:
+        return float(fallback)
+
+def _v3x_edit_msg_sanitize(cfg):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    count = int(round(_v3x_edit_msg_parse_number(cfg.get("edit_count", 5), 5)))
+    interval = _v3x_edit_msg_parse_number(cfg.get("edit_interval_sec", 0.5), 0.5)
+    return {
+        "enabled": bool(cfg.get("enabled", False)),
+        "edit_count": max(1, count),
+        "edit_interval_sec": max(0.01, interval),
+        "heart_enabled": bool(cfg.get("heart_enabled", False)),
+    }
+
+def _v3x_edit_msg_variant(original, idx):
+    return f"{original}{_V3X_EDIT_MSG_SUFFIXES[idx % len(_V3X_EDIT_MSG_SUFFIXES)]}"
+
+def _v3x_special_normalize(text):
+    s = re.sub(r"\s+", " ", str(text or "").strip().lower())
+    return s.strip(" .!؟?،,؛;:")
+
+def _v3x_enemy_sanitize(cfg):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    raw_msgs = cfg.get("reply_messages") or []
+    if isinstance(raw_msgs, str):
+        raw_msgs = raw_msgs.splitlines()
+    messages = []
+    for m in raw_msgs if isinstance(raw_msgs, list) else []:
+        m = str(m or "").strip()
+        if m and m not in messages:
+            messages.append(m)
+    enemies = {}
+    raw_enemies = cfg.get("enemies") if isinstance(cfg.get("enemies"), dict) else {}
+    for k, v in raw_enemies.items():
+        name = v.get("name", "") if isinstance(v, dict) else str(v or "")
+        enemies[str(k)] = {"name": str(name or "")[:80]}
+    return {"enabled": bool(cfg.get("enabled", False)), "reply_messages": messages, "enemies": enemies}
+
+def _v3x_offline_sanitize(cfg):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    pairs, seen = [], set()
+    for p in cfg.get("pairs") if isinstance(cfg.get("pairs"), list) else []:
+        if not isinstance(p, dict):
+            continue
+        trigger = str(p.get("trigger") or "").strip()
+        response = str(p.get("response") or "").strip()
+        key = _v3x_special_normalize(trigger)
+        if not trigger or not response or not key or key in seen:
+            continue
+        seen.add(key)
+        pairs.append({"trigger": trigger, "response": response})
+    return {"enabled": bool(cfg.get("enabled", False)), "pairs": pairs}
+# === V3X_EDIT_MSG_END ===
+
 async def main(page: ft.Page):
     page.title, page.bgcolor, page.theme_mode, page.scroll, page.rtl = "V3X Selfbot", BG_GALAXY, ft.ThemeMode.DARK, ft.ScrollMode.AUTO, True
     page.padding = ft.Padding.only(top=32, left=10, right=10, bottom=10)
@@ -2159,6 +2260,9 @@ async def main(page: ft.Page):
     did = await asyncio.to_thread(get_device_id)
     clock_cfg = load_json(CLOCK_CFG_FILE, {"enabled": False, "base_first": "", "base_last": "", "style": "bold", "target_field": "first", "sep": "|", "bg_keep_alive": True})
     grp_bot_cfg = load_json(GRP_BOT_FILE, {"bot_id": "", "active_groups": []})
+    edit_msg_cfg = _v3x_edit_msg_sanitize(load_json(EDIT_MSG_CFG_FILE, dict(_V3X_EDIT_MSG_DEFAULTS)))
+    enemy_cfg = _v3x_enemy_sanitize(load_json(ENEMY_CFG_FILE, dict(_V3X_ENEMY_DEFAULTS)))
+    offline_cfg = _v3x_offline_sanitize(load_json(OFFLINE_CFG_FILE, dict(_V3X_OFFLINE_DEFAULTS)))
     rec_lock, clk_lock = asyncio.Lock(), asyncio.Lock()
     sched_lock = asyncio.Lock()
     now_t = datetime.datetime.now(TEHRAN_TZ)
@@ -2260,6 +2364,331 @@ async def main(page: ft.Page):
     def get_client():
         if st["client"] is None: st["client"] = create_splus_client(_active_paths()[0])
         return st["client"]
+
+    # === V3X_EDIT_MSG_ENGINE_BEGIN ===
+    _edit_msg_seen = {}
+
+    def _edit_msg_cfg_path():
+        return TG_EDIT_MSG_CFG_FILE if st.get("platform") == "telegram" else EDIT_MSG_CFG_FILE
+
+    def _enemy_cfg_path():
+        return TG_ENEMY_CFG_FILE if st.get("platform") == "telegram" else ENEMY_CFG_FILE
+
+    def _offline_cfg_path():
+        return TG_OFFLINE_CFG_FILE if st.get("platform") == "telegram" else OFFLINE_CFG_FILE
+
+    def _save_edit_msg_cfg():
+        clean = _v3x_edit_msg_sanitize(edit_msg_cfg)
+        edit_msg_cfg.clear(); edit_msg_cfg.update(clean)
+        save_json(_edit_msg_cfg_path(), dict(edit_msg_cfg))
+        return edit_msg_cfg
+
+    def _save_enemy_cfg():
+        clean = _v3x_enemy_sanitize(enemy_cfg)
+        enemy_cfg.clear(); enemy_cfg.update(clean)
+        save_json(_enemy_cfg_path(), dict(enemy_cfg))
+        return enemy_cfg
+
+    def _save_offline_cfg():
+        clean = _v3x_offline_sanitize(offline_cfg)
+        offline_cfg.clear(); offline_cfg.update(clean)
+        save_json(_offline_cfg_path(), dict(offline_cfg))
+        return offline_cfg
+
+    def _edit_msg_active():
+        return bool(edit_msg_cfg.get("enabled")) and st.get("plan") == "ultra"
+
+    def _heart_active():
+        return bool(edit_msg_cfg.get("heart_enabled")) and st.get("plan") == "ultra"
+
+    async def _edit_msg_call(cli, chat_id, msg_id, text, entities=None):
+        fn = getattr(cli, "edit_message", None)
+        if not callable(fn):
+            raise RuntimeError("متد edit_message در این کلاینت نیست")
+        makers = []
+        if entities:
+            makers.append(lambda: fn(chat_id, msg_id, text, formatting_entities=entities))
+        makers.append(lambda: fn(chat_id, msg_id, text))
+        last_err = None
+        for make in makers:
+            try:
+                r = make()
+                if inspect.isawaitable(r):
+                    await asyncio.wait_for(r, timeout=10.0)
+                return True
+            except TypeError as ex:
+                last_err = ex
+                continue
+        if last_err is not None:
+            raise last_err
+        return False
+
+    async def _special_send_reply(cli, chat_id, msg_id, text):
+        try:
+            r = cli.send_message(chat_id, text, reply_to=msg_id)
+        except TypeError:
+            r = cli.send_message(chat_id, text)
+        if inspect.isawaitable(r):
+            await asyncio.wait_for(r, timeout=10.0)
+
+    def _reply_to_id(msg):
+        rid = getattr(msg, "reply_to_msg_id", None) or getattr(msg, "reply_to_message_id", None)
+        if rid:
+            return rid
+        rep = getattr(msg, "reply_to", None)
+        return getattr(rep, "reply_to_msg_id", None) or getattr(rep, "reply_to_message_id", None)
+
+    async def _fetch_message(cli, chat_id, msg_id):
+        try:
+            r = cli.get_messages(chat_id, ids=msg_id)
+            if inspect.isawaitable(r):
+                r = await asyncio.wait_for(r, timeout=8.0)
+            if isinstance(r, (list, tuple)):
+                return r[0] if r else None
+            return r
+        except Exception:
+            return None
+
+    def _display_name(obj):
+        if obj is None:
+            return ""
+        first = str(getattr(obj, "first_name", "") or "").strip()
+        last = str(getattr(obj, "last_name", "") or "").strip()
+        if first or last:
+            return f"{first} {last}".strip()
+        title = str(getattr(obj, "title", "") or "").strip()
+        if title:
+            return title
+        username = str(getattr(obj, "username", "") or "").strip()
+        return f"@{username}" if username else ""
+
+    async def _edit_msg_run(cli, chat_id, msg_id, original, entities=None, heart=False, heart_token=None):
+        cfg = _v3x_edit_msg_sanitize(edit_msg_cfg)
+        if heart:
+            # قلب رنگی دائمی می‌چرخد و فقط با خاموش کردن تیک (یا پیام جدید در گپ) متوقف می‌شود
+            base = re.sub(r"[\s❤️🧡💛💚💙💜🖤🤍🤎💖💗💓\ufe0f]+$", "", original).rstrip()
+            final_text = f"{base} ❤️" if base else "❤️"
+            interval = cfg["edit_interval_sec"] if cfg["enabled"] else 0.4
+            def _heart_variant(idx):
+                return f"{base} {_V3X_HEARTS[idx % len(_V3X_HEARTS)]}" if base else _V3X_HEARTS[idx % len(_V3X_HEARTS)]
+            def _heart_still_on():
+                return _heart_active() and st.get("client") is cli
+            idx, done, errors = 0, False, 0
+            log("❤️ قلب رنگی شروع شد؛ تا تیکش را خاموش نکنی ادامه دارد", "#10B981")
+            try:
+                while _heart_still_on():
+                    await asyncio.sleep(interval)
+                    if not _heart_still_on():
+                        break
+                    try:
+                        await _edit_msg_call(cli, chat_id, msg_id, _heart_variant(idx), entities)
+                        idx += 1
+                        done = True
+                        errors = 0
+                    except Exception as ex:
+                        errors += 1
+                        if errors == 1:
+                            log(f"❤️ خطای قلب رنگی، ادامه می‌دهد: {ex}", RED_NEON)
+                        await asyncio.sleep(interval)
+            finally:
+                if done:
+                    try:
+                        await _edit_msg_call(cli, chat_id, msg_id, final_text, entities)
+                    except Exception:
+                        pass
+            return
+        total, interval = cfg["edit_count"], cfg["edit_interval_sec"]
+        done_intermediate = False
+        try:
+            for idx in range(max(1, total - 1)):
+                if not _edit_msg_active() or st.get("client") is not cli:
+                    break
+                await asyncio.sleep(interval)
+                if not _edit_msg_active() or st.get("client") is not cli:
+                    break
+                await _edit_msg_call(cli, chat_id, msg_id, _v3x_edit_msg_variant(original, idx), entities)
+                done_intermediate = True
+        except Exception as ex:
+            log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
+        finally:
+            # حتی اگر وسط کار خاموش شد یا خطا خورد، متن اصلی برگردانده می‌شود
+            if done_intermediate:
+                try:
+                    await asyncio.sleep(interval)
+                    await _edit_msg_call(cli, chat_id, msg_id, original, entities)
+                    st["edit_msg_done"] = int(st.get("edit_msg_done", 0)) + 1
+                    log("✏️ ادیت پیام انجام شد و متن اصلی برگشت ✅", "#10B981")
+                except Exception as ex:
+                    log(f"✏️ برگرداندن متن اصلی ناموفق بود: {ex}", RED_NEON)
+
+    async def _enemy_command(cli, event, msg, chat_id, msg_id, add):
+        try:
+            reply_id = _reply_to_id(msg)
+            target_id, target_name = None, ""
+            if reply_id:
+                orig = await _fetch_message(cli, chat_id, reply_id)
+                if orig is not None:
+                    if getattr(orig, "out", False):
+                        await _special_send_reply(cli, chat_id, msg_id, "⚠️ نمی‌توانی خودت را انمی کنی.")
+                        return
+                    target_id = getattr(orig, "sender_id", None)
+                    target_name = _display_name(getattr(orig, "sender", None))
+            elif getattr(event, "is_private", False):
+                target_id = chat_id
+            if target_id is None:
+                await _special_send_reply(cli, chat_id, msg_id, "⚠️ روی پیام طرف ریپلای کن و بنویس «افزودن انمی» یا «حذف انمی».")
+                return
+            if str(target_id) in {str(x) for x in st.get("my_ids", set())}:
+                await _special_send_reply(cli, chat_id, msg_id, "⚠️ نمی‌توانی خودت را انمی کنی.")
+                return
+            if not target_name:
+                try:
+                    ent = cli.get_entity(target_id)
+                    if inspect.isawaitable(ent):
+                        ent = await asyncio.wait_for(ent, timeout=5.0)
+                    target_name = _display_name(ent)
+                except Exception:
+                    pass
+            target_name = target_name or str(target_id)
+            if add:
+                enemy_cfg["enemies"][str(target_id)] = {"name": target_name}
+                _save_enemy_cfg()
+                text = f"✅ انمی مشخص شد\n👤 {target_name}\n🆔 {target_id}"
+            else:
+                existed = enemy_cfg["enemies"].pop(str(target_id), None)
+                _save_enemy_cfg()
+                text = f"✅ انمی حذف شد\n👤 {target_name}\n🆔 {target_id}" if existed else f"ℹ️ این کاربر توی لیست انمی نبود\n👤 {target_name}\n🆔 {target_id}"
+            await _special_send_reply(cli, chat_id, msg_id, text)
+            log(f"⚔️ {text.splitlines()[0]}: {target_name} ({target_id})", "#10B981")
+        except Exception as ex:
+            log(f"⚔️ خطای انمی: {ex}", RED_NEON)
+
+    async def _enemy_reply(cli, chat_id, msg_id, sender_id):
+        try:
+            if st.get("plan") != "ultra" or not enemy_cfg.get("enabled"):
+                return
+            if str(sender_id) not in enemy_cfg.get("enemies", {}):
+                return
+            messages = enemy_cfg.get("reply_messages") or []
+            if not messages:
+                return
+            await _special_send_reply(cli, chat_id, msg_id, random.choice(messages))
+            log("⚔️ به پیام انمی جواب داده شد", "#10B981")
+        except Exception as ex:
+            log(f"⚔️ خطای جواب انمی: {ex}", RED_NEON)
+
+    async def _offline_reply(cli, event, msg, chat_id, msg_id, pair):
+        try:
+            if st.get("plan") != "ultra" or not offline_cfg.get("enabled"):
+                return
+            if not getattr(event, "is_private", False):
+                if not getattr(event, "is_group", False):
+                    return
+                reply_id = _reply_to_id(msg)
+                if not reply_id:
+                    return
+                orig = await _fetch_message(cli, chat_id, reply_id)
+                if orig is None:
+                    return
+                mine = bool(getattr(orig, "out", False))
+                if not mine:
+                    if not st.get("my_ids"):
+                        await get_my_ids(cli)
+                    mine = str(getattr(orig, "sender_id", "")) in {str(x) for x in st.get("my_ids", set())}
+                if not mine:
+                    return
+            await _special_send_reply(cli, chat_id, msg_id, pair["response"])
+            log("🌙 آفلاین مود جواب داد ✅", "#10B981")
+        except Exception as ex:
+            log(f"🌙 خطای آفلاین مود: {ex}", RED_NEON)
+
+    def _make_special_handler(cli):
+        async def _handler(event):
+            try:
+                if st.get("client") is not cli or st.get("plan") != "ultra":
+                    return
+                if not (edit_msg_cfg.get("enabled") or edit_msg_cfg.get("heart_enabled") or enemy_cfg.get("enabled") or offline_cfg.get("enabled")):
+                    return
+                msg = getattr(event, "message", None) or event
+                text = getattr(event, "raw_text", None) or getattr(msg, "raw_text", None) or getattr(msg, "message", None) or getattr(msg, "text", None) or ""
+                if not isinstance(text, str):
+                    text = ""
+                chat_id = getattr(event, "chat_id", None)
+                if chat_id is None:
+                    chat_id = getattr(msg, "chat_id", None) or getattr(msg, "peer_id", None)
+                msg_id = getattr(msg, "id", None) or getattr(event, "id", None)
+                if chat_id is None or msg_id is None:
+                    return
+                is_out = bool(getattr(event, "out", False) or getattr(msg, "out", False))
+                if is_out:
+                    norm = _v3x_special_normalize(text)
+                    if enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی"):
+                        asyncio.create_task(_enemy_command(cli, event, msg, chat_id, msg_id, norm.startswith("افزودن")))
+                        return
+                    heart = _heart_active() and bool(getattr(event, "is_group", False))
+                    if not (_edit_msg_active() or heart):
+                        return
+                    if getattr(msg, "fwd_from", None) is not None or getattr(msg, "via_bot_id", None):
+                        return
+                    if getattr(msg, "reply_markup", None) is not None:
+                        return
+                    if not text.strip() or len(text) >= 4096:
+                        return
+                    key = (str(st.get("platform")), str(chat_id), str(msg_id))
+                    now = time.monotonic()
+                    for k, ts in list(_edit_msg_seen.items()):
+                        if now - ts > 600:
+                            _edit_msg_seen.pop(k, None)
+                    if key in _edit_msg_seen:
+                        return
+                    if len(_edit_msg_seen) > 500:
+                        _edit_msg_seen.clear()
+                    _edit_msg_seen[key] = now
+                    st["edit_msg_pending"] = int(st.get("edit_msg_pending", 0)) + 1
+                    async def _job():
+                        try:
+                            await _edit_msg_run(cli, chat_id, msg_id, text, getattr(msg, "entities", None), heart=heart)
+                        finally:
+                            st["edit_msg_pending"] = max(0, int(st.get("edit_msg_pending", 1)) - 1)
+                    asyncio.create_task(_job())
+                    return
+                # پیام ورودی: اول چک‌های ارزان، بدون هیچ درخواست اضافه به سرور
+                if getattr(event, "is_channel", False) and not getattr(event, "is_group", False):
+                    return
+                sender_id = getattr(event, "sender_id", None) or getattr(msg, "sender_id", None)
+                if sender_id is None or str(sender_id) in {str(x) for x in st.get("my_ids", set())}:
+                    return
+                if enemy_cfg.get("enabled") and str(sender_id) in enemy_cfg.get("enemies", {}) and enemy_cfg.get("reply_messages"):
+                    asyncio.create_task(_enemy_reply(cli, chat_id, msg_id, sender_id))
+                    return
+                if offline_cfg.get("enabled") and text.strip():
+                    norm = _v3x_special_normalize(text)
+                    pair = next((p for p in offline_cfg.get("pairs", []) if _v3x_special_normalize(p.get("trigger")) == norm), None)
+                    if pair is None:
+                        return
+                    asyncio.create_task(_offline_reply(cli, event, msg, chat_id, msg_id, pair))
+            except Exception:
+                pass
+        return _handler
+
+    def _ensure_special_handler(cli):
+        if cli is None or st.get("_special_handler_client") is cli:
+            return False
+        try:
+            if st.get("platform") == "telegram" or getattr(cli, "_is_telegram", False):
+                from telethon import events as _special_events
+            else:
+                from splusthon import events as _special_events
+            add = getattr(cli, "add_event_handler", None)
+            if not callable(add):
+                return False
+            add(_make_special_handler(cli), _special_events.NewMessage())
+            st["_special_handler_client"] = cli
+            return True
+        except Exception as ex:
+            log(f"👑 فعال‌سازی قابلیت‌های ویژه ناموفق بود: {ex}", RED_NEON)
+            return False
+    # === V3X_EDIT_MSG_ENGINE_END ===
 
     async def get_my_ids(c) -> set[str]:
         if st["my_ids"]: return st["my_ids"]
@@ -3369,6 +3798,13 @@ async def main(page: ft.Page):
         st["multi_messages"] = load_json(sm_f, [])
         st["chan_tasks"] = load_json(ch_f, [])
         st["active_group_bots"] = load_json(gb_f, [])
+        edit_msg_cfg.clear()
+        edit_msg_cfg.update(_v3x_edit_msg_sanitize(load_json(_edit_msg_cfg_path(), dict(_V3X_EDIT_MSG_DEFAULTS))))
+        enemy_cfg.clear()
+        enemy_cfg.update(_v3x_enemy_sanitize(load_json(_enemy_cfg_path(), dict(_V3X_ENEMY_DEFAULTS))))
+        offline_cfg.clear()
+        offline_cfg.update(_v3x_offline_sanitize(load_json(_offline_cfg_path(), dict(_V3X_OFFLINE_DEFAULTS))))
+        st["_special_handler_client"] = None
         # صفحهٔ «در حال اتصال» بلافاصله نمایش داده می‌شود تا UI هرگز پشت اتصال شبکه قفل نشود
         plat_title = "✈️ سلف تلگرام" if plat == "telegram" else "💬 سلف سروش پلاس"
         try:
@@ -3624,8 +4060,9 @@ async def main(page: ft.Page):
             st["_guardian_task"] = asyncio.create_task(_v3x_socket_guardian_2s())
         page.controls.clear(); c = get_client()
         is_ultra = (st.get("plan") == "ultra")
-        if not is_ultra and st["active_tab"] in ("kick", "auto_fwd"):
+        if not is_ultra and st["active_tab"] in ("kick", "auto_fwd", "special"):
             st["active_tab"] = "chats"
+        _ensure_special_handler(c)
         plat_tag = "تلگرام" if st.get("platform") == "telegram" else "سروش"
         plan_title = f"👑 V3X Ultra ({plat_tag})" if is_ultra else f"⚡ V3X Pro ({plat_tag})"
         log(f"سلف‌بات {'آلترا' if is_ultra else 'پرو'} با موفقیت متصل شد ✅", "#10B981")
@@ -5623,19 +6060,221 @@ async def main(page: ft.Page):
                     log("ساعت غیرفعال شد ✅", RED_LIGHT)
                 safe_up()
 
+            if sty["v"] not in _V3X_CLOCK_FONTS:
+                sty["v"] = "bold"
+            font_btns = {}
             async def _sty(e, v: str):
-                sty["v"] = v; sn.bgcolor, sb.bgcolor, sm.bgcolor = (RED_PRIMARY if v == "normal" else BG_INPUT), (RED_PRIMARY if v == "bold" else BG_INPUT), (RED_PRIMARY if v == "mono" else BG_INPUT); safe_up()
+                sty["v"] = v
+                for _fk, _fb in font_btns.items():
+                    _fb.bgcolor = RED_PRIMARY if _fk == v else BG_INPUT
+                fonts_toggle_lbl.value = f"🔤 فونت ساعت: {format_clock(v)}  (برای دیدن لیست فونت‌ها بزن)"
+                safe_up()
             async def _pos(e, p: str):
                 sty["p"] = p; pf.bgcolor, pl.bgcolor = (RED_PRIMARY if p == "first" else BG_INPUT), (RED_PRIMARY if p == "last" else BG_INPUT); safe_up()
             async def _bat(e): notify_android("battery")
 
-            sn, _ = make_btn("14:30", bind_async(_sty, "normal"), bgcolor=RED_PRIMARY if sty["v"] == "normal" else BG_INPUT, height=34, expand=True)
-            sb, _ = make_btn("𝟏𝟒:𝟑𝟎", bind_async(_sty, "bold"), bgcolor=RED_PRIMARY if sty["v"] == "bold" else BG_INPUT, height=34, expand=True)
-            sm, _ = make_btn("𝟷𝟺:𝟹𝟶", bind_async(_sty, "mono"), bgcolor=RED_PRIMARY if sty["v"] == "mono" else BG_INPUT, height=34, expand=True)
+            _font_keys = list(_V3X_CLOCK_FONTS.keys())
+            _font_rows = []
+            for _fi in range(0, len(_font_keys), 3):
+                _row = []
+                for _fk in _font_keys[_fi:_fi + 3]:
+                    _fb, _ = make_btn(format_clock(_fk), bind_async(_sty, _fk), bgcolor=RED_PRIMARY if sty["v"] == _fk else BG_INPUT, height=36, expand=True)
+                    font_btns[_fk] = _fb
+                    _row.append(_fb)
+                _font_rows.append(ft.Row(spacing=5, controls=_row))
+            fonts_box = ft.Column(spacing=5, visible=False, controls=[ft.Text("فونت ساعت را از لیست عددها انتخاب کن، بعد «ذخیره و اعمال ساعت» را بزن:", size=11, color=TEXT_MUTED)] + _font_rows)
+            fonts_toggle_btn, fonts_toggle_lbl = make_btn(f"🔤 فونت ساعت: {format_clock(sty['v'])}  (برای دیدن لیست فونت‌ها بزن)", lambda e: (setattr(fonts_box, "visible", not fonts_box.visible), safe_up()), bgcolor=BG_INPUT, height=40)
             pf, _ = make_btn("کنار اسم", bind_async(_pos, "first"), bgcolor=RED_PRIMARY if sty["p"] == "first" else BG_INPUT, height=34, expand=True)
             pl, _ = make_btn("کنار فامیل", bind_async(_pos, "last"), bgcolor=RED_PRIMARY if sty["p"] == "last" else BG_INPUT, height=34, expand=True)
             gn, _ = make_btn("📥 خواندن اسم فعلی من", _fetch_nm, bgcolor=RED_DARK, height=36); ap, _ = make_btn("💾 ذخیره و اعمال ساعت", _ap, height=44); bt, _ = make_btn("🔋 حذف محدودیت باتری گوشی", _bat, bgcolor=BG_INPUT, color="#F59E0B", height=36)
-            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("⏰ ساعت افق تهران کنار اسم", size=15, weight=ft.FontWeight.BOLD), lsl, cc, bc, bt, gn, bfi, bli, spi, ft.Row(spacing=5, controls=[sn, sb, sm]), ft.Row(spacing=5, controls=[pf, pl]), ap]))
+            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[ft.Text("⏰ ساعت افق تهران کنار اسم", size=15, weight=ft.FontWeight.BOLD), lsl, cc, bc, bt, gn, bfi, bli, spi, fonts_toggle_btn, fonts_box, ft.Row(spacing=5, controls=[pf, pl]), ap]))
+
+        # ==========================================
+        # تب اختصاصی آلترا ۳: قابلیت‌های ویژه
+        # ==========================================
+        def build_special_features():
+            cfg = _v3x_edit_msg_sanitize(edit_msg_cfg)
+
+            def _title(t):
+                return ft.Text(t, size=14, weight=ft.FontWeight.BOLD, color="#F59E0B")
+            def _explain(t):
+                return ft.Text(t, size=11, color=TEXT_MUTED)
+
+            # ---- ادیت پیام ----
+            def _edit_status_text():
+                if edit_msg_cfg.get("enabled"):
+                    return f"روشن است ✅ | هر پیام {edit_msg_cfg['edit_count']} ادیت | فاصله هر ادیت {edit_msg_cfg['edit_interval_sec']} ثانیه | انجام‌شده: {int(st.get('edit_msg_done', 0))}"
+                return "خاموش است؛ روشنش کن تا هر پیامی که خودت در چت‌ها می‌فرستی خودکار ادیت شود."
+            edit_status = ft.Text(_edit_status_text(), size=12, color=TEXT_MUTED)
+            count_in = ft.TextField(label="تعداد ادیت برای هر پیام (پیش‌فرض ۵)", value=str(cfg["edit_count"]), keyboard_type=ft.KeyboardType.NUMBER, text_align=ft.TextAlign.CENTER, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True)
+            speed_in = ft.TextField(label="سرعت ادیت: فاصله بین هر ادیت (ثانیه)", value=str(cfg["edit_interval_sec"]), hint_text="0.5", text_align=ft.TextAlign.CENTER, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True)
+
+            def _apply_edit_fields():
+                edit_msg_cfg.update({
+                    "edit_count": _v3x_edit_msg_parse_number(count_in.value, 5),
+                    "edit_interval_sec": _v3x_edit_msg_parse_number(speed_in.value, 0.5),
+                })
+                _save_edit_msg_cfg()
+                count_in.value = str(edit_msg_cfg["edit_count"])
+                speed_in.value = str(edit_msg_cfg["edit_interval_sec"])
+                return edit_msg_cfg
+
+            def _edit_toggle(v):
+                _apply_edit_fields()
+                edit_msg_cfg["enabled"] = bool(v)
+                _save_edit_msg_cfg()
+                if v:
+                    _ensure_special_handler(get_client())
+                edit_status.value = _edit_status_text()
+                log("✏️ ادیت پیام روشن شد ✅" if v else "✏️ ادیت پیام خاموش شد", "#10B981" if v else RED_LIGHT)
+                safe_up()
+
+            edit_card, edit_ref = make_toggle("✏️ ادیت خودکار پیام", "هر پیامی که خودت هرجا چت بدهی ادیت می‌شود و ادیت آخر متن اصلی است", bool(cfg["enabled"]), _edit_toggle)
+
+            async def _save_edit(e):
+                _apply_edit_fields()
+                edit_msg_cfg["enabled"] = bool(edit_ref["val"])
+                _save_edit_msg_cfg()
+                if edit_msg_cfg["enabled"]:
+                    _ensure_special_handler(get_client())
+                edit_status.value = _edit_status_text()
+                log("✏️ تنظیمات ادیت پیام ذخیره شد ✅", "#10B981")
+                safe_up()
+            save_edit_btn, _ = make_btn("💾 ذخیره تنظیمات ادیت پیام", _save_edit, height=44)
+
+            # ---- قلب رنگی ----
+            def _heart_toggle(v):
+                _apply_edit_fields()
+                edit_msg_cfg["heart_enabled"] = bool(v)
+                _save_edit_msg_cfg()
+                if v:
+                    _ensure_special_handler(get_client())
+                log("❤️ قلب رنگی روشن شد ✅" if v else "❤️ قلب رنگی خاموش شد", "#10B981" if v else RED_LIGHT)
+                safe_up()
+            heart_card, heart_ref = make_toggle("❤️ قلب رنگی", "فقط در گپ؛ رنگ قلب مثل RGB می‌چرخد تا تیکش را خاموش کنی", bool(cfg["heart_enabled"]), _heart_toggle)
+
+            # ---- انمی ----
+            def _enemy_status_text():
+                enemies = enemy_cfg.get("enemies", {})
+                if not enemies:
+                    return "هنوز انمی مشخص نشده است."
+                lines = [f"• {v.get('name') or k} (🆔 {k})" for k, v in enemies.items()]
+                return "انمی‌های مشخص‌شده:\n" + "\n".join(lines)
+            enemy_status = ft.Text(_enemy_status_text(), size=12, color=TEXT_MUTED)
+            enemy_msgs_in = ft.TextField(label="افزودن پیام برای جواب به انمی (هر پیام در یک خط)", value="\n".join(enemy_cfg.get("reply_messages", [])), multiline=True, min_lines=2, max_lines=4, bgcolor=BG_INPUT, border_color=BORDER_CRIMSON)
+
+            def _apply_enemy_fields():
+                enemy_cfg["reply_messages"] = (enemy_msgs_in.value or "").splitlines()
+                _save_enemy_cfg()
+                enemy_msgs_in.value = "\n".join(enemy_cfg.get("reply_messages", []))
+                enemy_status.value = _enemy_status_text()
+                return enemy_cfg
+
+            def _enemy_toggle(v):
+                _apply_enemy_fields()
+                enemy_cfg["enabled"] = bool(v)
+                _save_enemy_cfg()
+                if v:
+                    _ensure_special_handler(get_client())
+                enemy_status.value = _enemy_status_text()
+                log("⚔️ انمی روشن شد ✅" if v else "⚔️ انمی خاموش شد", "#10B981" if v else RED_LIGHT)
+                safe_up()
+            enemy_card, enemy_ref = make_toggle("⚔️ انمی", "با ریپلای و نوشتن «افزودن انمی» طرف را مشخص کن", bool(enemy_cfg.get("enabled")), _enemy_toggle)
+
+            async def _save_enemy(e):
+                _apply_enemy_fields()
+                enemy_cfg["enabled"] = bool(enemy_ref["val"])
+                _save_enemy_cfg()
+                if enemy_cfg["enabled"]:
+                    _ensure_special_handler(get_client())
+                enemy_status.value = _enemy_status_text()
+                log("⚔️ پیام‌های جواب انمی ذخیره شد ✅", "#10B981")
+                safe_up()
+            save_enemy_btn, _ = make_btn("💾 ذخیره پیام‌های انمی", _save_enemy, height=44)
+
+            async def _clear_enemies(e):
+                enemy_cfg["enemies"] = {}
+                _save_enemy_cfg()
+                enemy_status.value = _enemy_status_text()
+                log("⚔️ لیست انمی‌ها پاک شد", RED_LIGHT)
+                safe_up()
+            clear_enemy_btn, _ = make_btn("🗑️ پاک کردن لیست انمی‌ها", _clear_enemies, bgcolor=BG_INPUT, color=RED_LIGHT, height=38)
+
+            # ---- آفلاین مود ----
+            def _pairs_status_text():
+                pairs = offline_cfg.get("pairs", [])
+                if not pairs:
+                    return "هنوز پاسخ آفلاینی ذخیره نشده است."
+                return "پاسخ‌های ذخیره‌شده:\n" + "\n".join(f"• {p['trigger']} ← {p['response']}" for p in pairs)
+            pairs_status = ft.Text(_pairs_status_text(), size=12, color=TEXT_MUTED)
+            trigger_in = ft.TextField(label="افزودن پیام ورودی (مثلاً: سلام)", bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True)
+            response_in = ft.TextField(label="افزودن جواب خودکار (مثلاً: من نیستم)", bgcolor=BG_INPUT, border_color=BORDER_CRIMSON, expand=True)
+
+            def _offline_toggle(v):
+                offline_cfg["enabled"] = bool(v)
+                _save_offline_cfg()
+                if v:
+                    _ensure_special_handler(get_client())
+                log("🌙 آفلاین مود روشن شد ✅" if v else "🌙 آفلاین مود خاموش شد", "#10B981" if v else RED_LIGHT)
+                safe_up()
+            offline_card, offline_ref = make_toggle("🌙 آفلاین مود", "جواب خودکار به پیام‌های مشخص، حتی وقتی نیستی", bool(offline_cfg.get("enabled")), _offline_toggle)
+
+            async def _add_pair(e):
+                trigger = (trigger_in.value or "").strip()
+                response = (response_in.value or "").strip()
+                if not trigger or not response:
+                    log("🌙 هر دو قسمت پیام ورودی و جواب را پر کن", RED_NEON)
+                    safe_up()
+                    return
+                pairs = [p for p in offline_cfg.get("pairs", []) if _v3x_special_normalize(p.get("trigger")) != _v3x_special_normalize(trigger)]
+                pairs.append({"trigger": trigger, "response": response})
+                offline_cfg["pairs"] = pairs
+                offline_cfg["enabled"] = bool(offline_ref["val"])
+                _save_offline_cfg()
+                if offline_cfg["enabled"]:
+                    _ensure_special_handler(get_client())
+                trigger_in.value = ""
+                response_in.value = ""
+                pairs_status.value = _pairs_status_text()
+                log("🌙 پاسخ آفلاین ذخیره شد ✅", "#10B981")
+                safe_up()
+            add_pair_btn, _ = make_btn("➕ افزودن پاسخ آفلاین", _add_pair, height=44)
+
+            async def _clear_pairs(e):
+                offline_cfg["pairs"] = []
+                _save_offline_cfg()
+                pairs_status.value = _pairs_status_text()
+                log("🌙 پاسخ‌های آفلاین پاک شد", RED_LIGHT)
+                safe_up()
+            clear_pairs_btn, _ = make_btn("🗑️ پاک کردن پاسخ‌های آفلاین", _clear_pairs, bgcolor=BG_INPUT, color=RED_LIGHT, height=38)
+
+            return ft.Container(bgcolor=BG_CARD, padding=12, border_radius=ft.BorderRadius.all(12), border=ft.Border.all(1, BORDER_CRIMSON), content=ft.Column(spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH, controls=[
+                ft.Text("👑 قابلیت‌های ویژه (ویژه آلترا)", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
+                _title("✏️ ادیت پیام"),
+                edit_card,
+                _explain("توضیح: مثال با تعداد ۵، پیامت ۴ بار با تغییر کوچک شبیه متن اصلی ادیت می‌شود و ادیت پنجم دقیقاً متن اصلی خودت است. تعداد و سرعت هیچ سقفی ندارند؛ هرچه فاصله کمتر، ادیت‌ها سریع‌ترند. پیام‌های ارسال چندتایی و توربو ادیت نمی‌شوند."),
+                ft.Row(spacing=6, controls=[count_in, speed_in]),
+                save_edit_btn,
+                edit_status,
+                _title("❤️ قلب رنگی"),
+                heart_card,
+                _explain("توضیح: وقتی روشن باشد، هر پیامی که در گپ می‌فرستی آخرش یک قلب می‌گیرد و رنگ قلب با ادیت‌های پشت‌سرهم مثل RGB دائمی می‌چرخد و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. سرعتش خودکار و نرم است. روی همه پیام‌های گپ تو هم‌زمان می‌چرخد و هیچ سقفی ندارد. اگر ادیت پیام هم روشن باشد، سرعت همان تنظیمات ادیت پیام استفاده می‌شود."),
+                _title("⚔️ انمی"),
+                enemy_card,
+                _explain("توضیح: در گپ روی پیام طرف ریپلای کن و بنویس «افزودن انمی»؛ برنامه روی پیام خودت ریپلای می‌زند، می‌نویسد انمی مشخص شد و آیدی طرف را نشان می‌دهد. در پی‌وی بدون ریپلای هم می‌توانی بنویسی. برای حذف، روی پیام طرف ریپلای کن و بنویس «حذف انمی» تا برنامه بگوید انمی حذف شد و آیدی را نشان دهد. بعد از آن هر پیامی که انمی در گپ یا پی‌وی بدهد، برنامه روی پیامش ریپلای می‌زند و یکی از پیام‌های ذخیره‌شده زیر را می‌گوید. به تک‌تک پیام‌هایش جواب داده می‌شود، حتی اگر تندتند پیام بدهد؛ هیچ سقفی ندارد."),
+                enemy_msgs_in,
+                save_enemy_btn,
+                enemy_status,
+                clear_enemy_btn,
+                _title("🌙 آفلاین مود"),
+                offline_card,
+                _explain("توضیح: در قسمت اول پیام ورودی و در قسمت دوم جواب را بنویس و «افزودن پاسخ آفلاین» را بزن؛ مثلاً ورودی «سلام» و جواب «من نیستم». وقتی روشن باشد، در پی‌وی هرکس آن پیام را بگوید برنامه خودکار روی پیامش ریپلای می‌زند و جواب ذخیره‌شده را می‌گوید. در گپ فقط وقتی جواب می‌دهد که روی پیام تو ریپلای کرده باشند و همان متن را نوشته باشند. می‌توانی چند پاسخ مختلف ذخیره کنی؛ همه ذخیره می‌مانند و نمی‌پرند."),
+                trigger_in,
+                response_in,
+                add_pair_btn,
+                pairs_status,
+                clear_pairs_btn,
+            ]))
 
         def render_tab():
             body_host.controls.clear()
@@ -5650,11 +6289,12 @@ async def main(page: ft.Page):
             if is_ultra:
                 tabs_map["kick"] = build_kick_all
                 tabs_map["auto_fwd"] = build_auto_forward
+                tabs_map["special"] = build_special_features
             cur = st["active_tab"] if st["active_tab"] in tabs_map else "chats"
             body_host.controls.append(tabs_map[cur]())
 
         async def _sw(e, nm: str):
-            if nm in ("kick", "auto_fwd") and not is_ultra:
+            if nm in ("kick", "auto_fwd", "special") and not is_ultra:
                 return
             if st["active_tab"] != nm:
                 st["active_tab"] = nm
@@ -5693,6 +6333,9 @@ async def main(page: ft.Page):
             nav["kick"] = b5
             nav["auto_fwd"] = b6
             top_controls.append(ft.Row(spacing=5, controls=[b5, b6]))
+            b7, _ = make_btn("👑 قابلیت‌های ویژه", bind_async(_sw, "special"), bgcolor=BG_INPUT, height=38, expand=True)
+            nav["special"] = b7
+            top_controls.append(ft.Row(spacing=5, controls=[b7]))
 
         render_tab()
         top_controls.extend([
