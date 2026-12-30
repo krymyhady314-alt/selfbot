@@ -1744,7 +1744,12 @@ jobs:
           BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
           test -x "$BUILD_TOOLS/zipalign"
           test -x "$BUILD_TOOLS/apksigner"
-          "$BUILD_TOOLS/zipalign" -f -p 4 /tmp/v3x_unsigned.apk /tmp/v3x_aligned.apk
+          if "$BUILD_TOOLS/zipalign" -f -P 16 4 /tmp/v3x_unsigned.apk /tmp/v3x_aligned.apk 2>/dev/null; then
+            echo "Aligned with 16KB page alignment (-P 16 4) for Android 7-16"
+          else
+            "$BUILD_TOOLS/zipalign" -f -p 4 /tmp/v3x_unsigned.apk /tmp/v3x_aligned.apk
+            echo "Aligned with -p 4 (build-tools does not support -P 16)"
+          fi
           keytool -genkeypair -v -keystore /tmp/v3x-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           "$BUILD_TOOLS/apksigner" sign --ks /tmp/v3x-debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out "$APK" /tmp/v3x_aligned.apk
           "$BUILD_TOOLS/apksigner" verify --verbose "$APK" >/dev/null
