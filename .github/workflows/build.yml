@@ -1289,6 +1289,12 @@ jobs:
                   </receiver>
               </application>""")
 
+          if "EnableImpeller" not in manifest:
+              manifest = manifest.replace(
+                  "</application>",
+                  '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="false" />\n    </application>',
+                  1,
+              )
           if "V3XKeepAliveService" not in manifest:
               manifest = manifest.replace("</application>", service_block, 1)
 
