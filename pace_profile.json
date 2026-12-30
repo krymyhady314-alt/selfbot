@@ -1,8 +1,8 @@
 {
   "_note": "V3X shared safe pace profile. After the first tester finishes testing, replace peer_gap/smooth_global/peer_ceiling/global_ceiling with the learned values (from the end-of-run status or v3x_pace.json). All new installs fetch this file on startup and use it instead of calibrating with FloodWait.",
-  "ver": 7,
-  "peer_gap": 0.143,
-  "smooth_global": 0.143,
+  "ver": 8,
+  "peer_gap": 0.2,
+  "smooth_global": 0.2,
   "peer_ceiling": 0.0,
   "global_ceiling": 0.0,
   "updated": 0
