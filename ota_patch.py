@@ -11,7 +11,7 @@ for _cls, _attrs in (
     _obj = getattr(ft, _cls, None)
     if _obj:
         for _k, _fn in _attrs.items():
-            if not hasattr(_obj, _k):
+            if not hasattr(_obj, _k
                 setattr(_obj, _k, staticmethod(_fn))
         _low = getattr(ft, re.sub(r'(?<!^)(?=[A-Z])', '_', _cls).lower(), None)
         if _low and not hasattr(_low, "all"):
