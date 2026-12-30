@@ -27,9 +27,9 @@ BORDER_CRIMSON, BORDER_ACTIVE, TEXT_WHITE, TEXT_MUTED = "#450A0A", "#EF4444", "#
 TEHRAN_TZ = datetime.timezone(datetime.timedelta(hours=3, minutes=30))
 
 # === V3X_RGB_THEME_BEGIN ===
-# تم زنده RGB: فقط رنگ‌ها به‌آرامی بین ۱۰ رنگ طیف تغییر می‌کنند؛ هیچ شکل/آیکون/چیدمانی تغییر نمی‌کند.
-_V3X_RGB_CYCLE_SEC = 72.0   # یک دور کامل ۱۰ رنگ در ۷۲ ثانیه (هر رنگ ~۷.۲ ثانیه)
-_V3X_RGB_TICK_SEC = 0.65
+# تم زنده RGB: تغییر بسیار نرم و تدریجی رنگ‌ها (۱ درجه در هر تیک) بدون هیچ تغییر شکل/آیکون/چیدمان.
+_V3X_RGB_CYCLE_SEC = 90.0   # یک دور کامل طیف در ۹۰ ثانیه (آرام و بسیار روان)
+_V3X_RGB_TICK_SEC = 0.25    # فاصلهٔ کوتاه بین تیک‌ها تا تغییر هر رنگ شبیه رنگ قبلی و کاملاً نامحسوس باشد
 _V3X_RGB_BASE_ROLES = {
     "primary": "#DC2626", "dark": "#991B1B", "dark2": "#881337", "neon": "#FF1E42",
     "light": "#EF4444", "border": "#450A0A", "deep_border": "#7F1D1D",
@@ -151,11 +151,14 @@ def _v3x_rgb_apply_tick(page=None, hue_override=None):
     return new_pal
 
 async def _v3x_rgb_theme_loop(page):
+    await asyncio.sleep(1.2)  # اجازه به رندر فوری اولین فریم و صفحه اصلی قبل از شروع حلقهٔ رنگ
     while True:
         await asyncio.sleep(_V3X_RGB_TICK_SEC)
         try:
             if getattr(page, "_v3x_closed", False):
                 break
+            if getattr(page, "_v3x_paused", False):
+                continue
             _v3x_rgb_apply_tick(page)
             page.update()
         except asyncio.CancelledError:
@@ -165,6 +168,42 @@ async def _v3x_rgb_theme_loop(page):
 
 def _v3x_start_rgb_theme(page):
     _V3X_RGB_STATE["started"] = time.monotonic()
+    page._v3x_paused = False
+    page._v3x_closed = False
+
+    def _on_lifecycle(e):
+        try:
+            st_val = str(getattr(e, "data", "") or getattr(e, "state", "") or "").lower()
+            if any(k in st_val for k in ("pause", "hide", "detach", "inactive")):
+                page._v3x_paused = True
+            elif "resume" in st_val:
+                page._v3x_paused = False
+                try:
+                    page.update()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _on_closed(_e=None):
+        try:
+            page._v3x_closed = True
+            t = _V3X_RGB_STATE.get("task")
+            if t is not None and not t.done():
+                t.cancel()
+        except Exception:
+            pass
+
+    try:
+        if hasattr(page, "on_app_lifecycle_state_change"):
+            page.on_app_lifecycle_state_change = _on_lifecycle
+        if hasattr(page, "on_disconnect"):
+            page.on_disconnect = _on_closed
+        if hasattr(page, "on_close"):
+            page.on_close = _on_closed
+    except Exception:
+        pass
+
     old = _V3X_RGB_STATE.get("task")
     if old is not None and not old.done():
         try:
@@ -1863,35 +1902,69 @@ def _v3x_classify_send_error(ex) -> str:
 
 
 class _V3XSendGate:
-    """دروازه سراسری ارسال رگباری (چندتایی/توربو):
+    """دروازه سراسری ارسال با «تنظیم خودکار سرعت» بدون کالیبراسیون با FloodWait:
 
-    * هیچ فاصله‌گذاری مصنوعی بین پیام‌ها اعمال نمی‌شود؛ سرعت را تنظیم خود کاربر
-      (تعداد کانال/worker همزمان و تاخیر) تعیین می‌کند تا ارسال مثل قبل رگباری و پرسرعت باشد.
-    * FloodWait مشترک: به محض دیدن محدودیت، همه workerها تا پایان کامل زمان اعلام‌شده
-      سرور (+۱ ثانیه حاشیه) متوقف و بعد با همان سرعت ادامه می‌دهند؛ نه خواب طولانی هر worker.
-    * یادگیری بسیار سبک و ماندگار: پس از FloodWait فقط حداکثر ۱۲ میلی‌ثانیه فاصله شروع
-      ذخیره می‌شود (سقف ۸۳ پیام/ثانیه) تا هم سرعت رگباری حفظ شود هم شروع همزمان کمی پخش شود.
+    * حالت پیش‌فرض «ارسال یکنواخت بدون قطع» روشن است. سرعت پایه از قبل امن
+      انتخاب شده و «حداقل فاصله» (بیشترین سرعت مجاز) است: هر مقصد ۱ پیام در
+      ثانیه و بین شروع پیام‌ها در کل حساب ۰.۴ ثانیه. دروازه هیچ‌وقت برای پیدا
+      کردن سقف سرور تندتر از این امتحان نمی‌کند، پس هیچ مشتری‌ای مجبور نیست
+      اول FloodWait بخورد تا سرعت درست پیدا شود.
+    * اگر با همین سرعت امن (مثلاً به‌خاطر محدودیت جدید سرور یا SlowMode یک چت)
+      FloodWait رخ داد، آن فاصله به‌عنوان سقف ممنوع یاد گرفته و ذخیره می‌شود،
+      فاصله ۱.۳۵ برابر می‌شود و انتظار کامل + حاشیه امن انجام می‌شود. بعد از
+      موفقیت‌های پیاپی، سرعت فقط تا همان سرعت پایه امن برمی‌گردد و هرگز از آن
+      تندتر نمی‌شود تا FloodWait تکرار نشود.
+    * فاصله هر مقصد و فاصله سراسری حساب جدا کنترل می‌شوند تا SlowMode یک چت
+      تنظیم حساب‌سراسری را خراب نکند.
+    * پروفایل مشترک: تنظیمات سرعتِ یادگرفته‌شده روی دستگاه تست‌کننده اول در
+      pace_profile.json مخزن برنامه منتشر می‌شود و هر نصب جدید در شروع اجرا
+      همان پروفایل را دانلود و ذخیره می‌کند؛ پس هیچ مشتری‌ای کالیبراسیون
+      FloodWaitدار را تجربه نمی‌کند و همه از سرعت امنِ تست‌شده شروع می‌کنند.
+    * اگر کاربر toggle را خاموش کند، هیچ فاصله‌ای اعمال نمی‌شود و ارسال رگباری
+      است؛ در آن حالت FloodWait مشترک همه workerها را تا پایان زمان اعلام‌شده
+      سرور متوقف و بعد ادامه می‌دهد و خطا در UI نمایش داده می‌شود.
     """
 
-    _CFG_VER = 2
+    _CFG_VER = 6
+    # سرعت پایه امن (بیشترین سرعت مجاز حالت یکنواخت؛ تست/کالیبراسیون تندتر انجام نمی‌شود)
+    _DEFAULT_PEER_GAP = 1.0
+    _DEFAULT_SMOOTH_GLOBAL = 0.4
+    _MIN_PEER_GAP = 1.0
+    _MIN_SMOOTH_GLOBAL = 0.4
+    _MAX_PEER_GAP = 10.0
+    _MAX_SMOOTH_GLOBAL = 5.0
+    _OK_STEP = 8
+    _SAFETY = 1.10
+    _PROFILE_URL = "https://raw.githubusercontent.com/krymyhady314-alt/selfbot/main/pace_profile.json"
+    _PROFILE_CACHE = "v3x_pace_profile.json"
 
     def __init__(self):
         self._lock = asyncio.Lock()
         self._cfg_path = os.path.join(STORAGE_DIR, "v3x_pace.json")
         saved = load_json(self._cfg_path, {})
         if not isinstance(saved, dict) or saved.get("ver") != self._CFG_VER:
-            # فایل قدیمی نسخه‌ای که فاصله‌های چندثانیه‌ای ذخیره کرده بود نادیده گرفته می‌شود
+            # فایل قدیمی نسخه‌ای که فاصله‌های نامناسب ذخیره کرده بود نادیده گرفته می‌شود
             saved = {}
-        try:
-            gap = float(saved.get("gap", 0.0))
-        except Exception:
-            gap = 0.0
-        try:
-            floor = float(saved.get("floor", 0.0))
-        except Exception:
-            floor = 0.0
+        def _num(key, default):
+            try:
+                return float(saved.get(key, default))
+            except Exception:
+                return default
+        gap = _num("gap", 0.0)
+        floor = _num("floor", 0.0)
+        peer_gap = _num("peer_gap", self._DEFAULT_PEER_GAP)
+        smooth_global = _num("smooth_global", self._DEFAULT_SMOOTH_GLOBAL)
+        peer_ceiling = _num("peer_ceiling", 0.0)
+        global_ceiling = _num("global_ceiling", 0.0)
         self.gap = min(max(gap, 0.0), 0.012)
         self.floor = min(max(floor, 0.0), self.gap)
+        self.peer_gap = min(max(peer_gap, self._MIN_PEER_GAP), self._MAX_PEER_GAP)
+        self.smooth_global = min(max(smooth_global, self._MIN_SMOOTH_GLOBAL), self._MAX_SMOOTH_GLOBAL)
+        # سقف ممنوع یادگرفته‌شده: بزرگ‌ترین فاصله‌ای که با آن FloodWait خورده
+        # (۰ یعنی هنوز FloodWait ندیدیم و می‌توانیم سریع‌تر شویم)
+        self.peer_ceiling = min(max(peer_ceiling, 0.0), self._MAX_PEER_GAP)
+        self.global_ceiling = min(max(global_ceiling, 0.0), self._MAX_SMOOTH_GLOBAL)
+        self._accel_ticks = 0
         try:
             self.last_flood = float(saved.get("last_flood", 0.0) or 0.0)
         except Exception:
@@ -1902,9 +1975,91 @@ class _V3XSendGate:
         self.flood_until = 0.0
         self.next_global = 0.0
         self.peer_next = {}
-        self.peer_gap = 0.0
         self.ok_streak = 0
         self.flood_events = 0
+        # پروفایل مشترک تست‌کننده اول (کش‌شده روی این دستگاه) روی مقادیر محلی اعمال می‌شود
+        try:
+            cached_profile = load_json(os.path.join(STORAGE_DIR, self._PROFILE_CACHE), {})
+            if isinstance(cached_profile, dict):
+                self._apply_profile_locked(cached_profile)
+        except Exception:
+            pass
+
+    def _apply_profile_locked(self, data) -> bool:
+        """اعمال امن پروفایل مشترک: فقط سرعت را امن‌تر/کندتر می‌کند و هرگز از پایه تندتر نمی‌شود."""
+        if not isinstance(data, dict):
+            return False
+        try:
+            pver = int(data.get("ver", self._CFG_VER))
+            if pver != self._CFG_VER:
+                return False
+        except Exception:
+            return False
+        try:
+            pg = float(data.get("peer_gap", 0.0) or 0.0)
+            sg = float(data.get("smooth_global", 0.0) or 0.0)
+            pc = float(data.get("peer_ceiling", 0.0) or 0.0)
+            gc = float(data.get("global_ceiling", 0.0) or 0.0)
+        except Exception:
+            return False
+        if pg <= 0 and sg <= 0 and pc <= 0 and gc <= 0:
+            return False
+        pg = min(max(pg, self._MIN_PEER_GAP), self._MAX_PEER_GAP)
+        sg = min(max(sg, self._MIN_SMOOTH_GLOBAL), self._MAX_SMOOTH_GLOBAL)
+        pc = min(max(pc, 0.0), self._MAX_PEER_GAP)
+        gc = min(max(gc, 0.0), self._MAX_SMOOTH_GLOBAL)
+        changed = False
+        if pg > self.peer_gap:
+            self.peer_gap = pg; changed = True
+        if sg > self.smooth_global:
+            self.smooth_global = sg; changed = True
+        if pc > self.peer_ceiling:
+            self.peer_ceiling = pc; changed = True
+        if gc > self.global_ceiling:
+            self.global_ceiling = gc; changed = True
+        return changed
+
+    async def refresh_profile(self):
+        """دانلود پروفایل سرعت مشترک (تنظیمات تست‌کننده اول) و اعمال امن روی این نصب."""
+        try:
+            import ssl as _p_ssl
+            def _fetch_profile():
+                ctx = _p_ssl._create_unverified_context()
+                req = urllib.request.Request(self._PROFILE_URL, headers={"User-Agent": "V3X-PACE/9.6.5"})
+                with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
+                    if getattr(resp, "status", 200) != 200:
+                        return ""
+                    return resp.read(65536).decode("utf-8", errors="ignore")
+            raw = await asyncio.to_thread(_fetch_profile)
+            if not raw or not raw.strip():
+                return False
+            data = json.loads(raw)
+            if not isinstance(data, dict):
+                return False
+            if int(data.get("ver", self._CFG_VER)) != self._CFG_VER:
+                return False
+            try:
+                save_json(os.path.join(STORAGE_DIR, self._PROFILE_CACHE), data)
+            except Exception:
+                pass
+            async with self._lock:
+                changed = self._apply_profile_locked(data)
+                if changed:
+                    self._save_locked()
+            return bool(changed)
+        except Exception:
+            return False
+
+    def export_profile(self) -> dict:
+        """خروجی آماده برای انتشار در pace_profile.json (تنظیمات سرعت این دستگاه)."""
+        return {
+            "ver": self._CFG_VER,
+            "peer_gap": round(self.peer_gap, 4),
+            "smooth_global": round(self.smooth_global, 4),
+            "peer_ceiling": round(self.peer_ceiling, 4),
+            "global_ceiling": round(self.global_ceiling, 4),
+            "updated": time.time(),
+        }
 
     def _save_locked(self):
         try:
@@ -1912,6 +2067,10 @@ class _V3XSendGate:
                 "ver": self._CFG_VER,
                 "gap": round(self.gap, 4),
                 "floor": round(self.floor, 4),
+                "peer_gap": round(self.peer_gap, 4),
+                "smooth_global": round(self.smooth_global, 4),
+                "peer_ceiling": round(self.peer_ceiling, 4),
+                "global_ceiling": round(self.global_ceiling, 4),
                 "last_flood": self.last_flood,
                 "updated": time.time(),
             })
@@ -1935,12 +2094,14 @@ class _V3XSendGate:
                     delay = min(0.25, self.flood_until - now)
                 else:
                     gap_now = self.effective_gap(smooth)
+                    peer_gap_now = self.peer_gap if smooth else 0.0
+                    global_gap_now = max(gap_now, self.smooth_global) if smooth else 0.0
                     target = max(self.next_global, self.peer_next.get(pkey, 0.0))
                     if target <= now + 0.0005:
-                        if gap_now > 0:
-                            self.next_global = now + gap_now
-                        if self.peer_gap > 0:
-                            self.peer_next[pkey] = now + max(gap_now, self.peer_gap)
+                        if global_gap_now > 0:
+                            self.next_global = now + global_gap_now
+                        if peer_gap_now > 0:
+                            self.peer_next[pkey] = now + max(global_gap_now, peer_gap_now)
                         if len(self.peer_next) > 500:
                             cut = now - 10.0
                             self.peer_next = {k: v for k, v in self.peer_next.items() if v > cut}
@@ -1948,8 +2109,12 @@ class _V3XSendGate:
                     delay = min(max(0.001, target - now), 0.12)
             await asyncio.sleep(delay)
 
-    async def on_flood(self, seconds, peer_key: str = ""):
-        """ثبت FloodWait: توقف کامل همه ارسال‌ها تا پایان محدودیت. خروجی: (w, episode_new, remaining)"""
+    async def on_flood(self, seconds, peer_key: str = "", scope: str = "both"):
+        """ثبت FloodWait + یادگیری سقف ممنوع. خروجی: (w, episode_new, remaining)
+
+        scope: "both" برای FloodWait معمول (کل اکانت/روش ارسال)، "peer" برای
+        SlowMode یک چت (فقط فاصله همان مقصد/پیش‌فرض مقصد)، "global" فقط حساب.
+        """
         try:
             w = float(seconds)
         except Exception:
@@ -1960,29 +2125,69 @@ class _V3XSendGate:
         async with self._lock:
             now = time.monotonic()
             new_episode = now >= (self.flood_until - 0.05)
-            until = now + w + 1.0
+            # حاشیه امن (۲۰٪ زمان اعلام‌شده، حداقل ۲ و حداکثر ۱۰ ثانیه) تا تلاش
+            # زودهنگام باعث تمدید FloodWait از سوی سرور نشود.
+            margin = max(2.0, min(10.0, w * 0.2))
+            until = now + w + margin
             if until > self.flood_until:
                 self.flood_until = until
             if new_episode:
                 self.flood_events += 1
-                # فقط فاصله شروع بسیار کوچک (حداکثر ۱۲ms) حفظ می‌شود؛ توقف اصلی همان FloodWait است
+                affects = scope if scope in ("peer", "global") else "both"
+                if affects in ("both", "peer"):
+                    bad = self.peer_gap if self.peer_gap > 0 else self._DEFAULT_PEER_GAP
+                    if bad > self.peer_ceiling:
+                        self.peer_ceiling = min(bad, self._MAX_PEER_GAP)
+                    self.peer_gap = min(self._MAX_PEER_GAP, max(self.peer_gap * 1.35, bad * 1.30))
+                if affects in ("both", "global"):
+                    badg = self.smooth_global if self.smooth_global > 0 else self._DEFAULT_SMOOTH_GLOBAL
+                    if badg > self.global_ceiling:
+                        self.global_ceiling = min(badg, self._MAX_SMOOTH_GLOBAL)
+                    self.smooth_global = min(self._MAX_SMOOTH_GLOBAL, max(self.smooth_global * 1.35, badg * 1.30))
                 self.floor = min(0.012, max(self.floor, 0.003))
                 self.gap = min(0.012, max(self.gap * 1.3 + 0.002, self.floor))
                 self.ok_streak = 0
                 self.last_flood = time.time()
                 self._save_locked()
+            # پس از پایان FloodWait هم فاصله سراسری رعایت می‌شود
+            self.next_global = max(self.next_global, self.flood_until)
             pkey = str(peer_key or "")
             if pkey:
-                self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until + self.gap * 2.0)
-            return w, new_episode, max(0.0, self.flood_until - now)
+                self.peer_next[pkey] = max(self.peer_next.get(pkey, 0.0), self.flood_until)
+            left = max(0.0, self.flood_until - now)
+            return w, new_episode, left
 
     async def on_success(self):
+        """بعد از موفقیت‌های پیاپی، اگر به‌خاطر FloodWait کند شده باشد تا سرعت پایه امن برمی‌گردد."""
         async with self._lock:
             self.ok_streak += 1
-            if self.ok_streak >= 40 and self.gap > self.floor + 0.001:
+            changed = False
+            if self.ok_streak >= self._OK_STEP:
                 self.ok_streak = 0
-                self.gap = max(self.floor, self.gap * 0.95)
-                self._save_locked()
+                # هرچه سقف یادگرفته‌شده بزرگ‌تر باشد، حد پایین فاصله (سرعت بیشینه)
+                # هم بالاتر می‌رود؛ ۱۰٪ حاشیه امن از آخرین سرعت FloodWaitدار.
+                p_floor = (self.peer_ceiling * self._SAFETY) if self.peer_ceiling > 0 else 0.0
+                p_floor = min(self._MAX_PEER_GAP, max(self._MIN_PEER_GAP, p_floor))
+                if self.peer_gap > p_floor + 1e-4:
+                    new_p = max(p_floor, self.peer_gap * 0.90)
+                    if new_p < self.peer_gap - 1e-4:
+                        self.peer_gap = new_p
+                        changed = True
+                g_floor = (self.global_ceiling * self._SAFETY) if self.global_ceiling > 0 else 0.0
+                g_floor = min(self._MAX_SMOOTH_GLOBAL, max(self._MIN_SMOOTH_GLOBAL, g_floor))
+                if self.smooth_global > g_floor + 1e-4:
+                    new_g = max(g_floor, self.smooth_global * 0.93)
+                    if new_g < self.smooth_global - 1e-4:
+                        self.smooth_global = new_g
+                        changed = True
+                if self.gap > self.floor + 0.001:
+                    new_s = max(self.floor, self.gap * 0.95)
+                    if new_s < self.gap - 0.0001:
+                        self.gap = new_s
+                        changed = True
+                if changed:
+                    self._accel_ticks += 1
+                    self._save_locked()
 # === V3X_STABLE_SEND_GATE_END ===
 
 async def main(page: ft.Page):
@@ -2045,6 +2250,12 @@ async def main(page: ft.Page):
     send_gate = _V3XSendGate()
     _V3X_GOD_STATE["send_gate"] = send_gate
     _V3X_GOD_STATE["fwd_alive"] = lambda: bool(st.get("fwd_running"))
+    # دریافت پروفایل سرعت تست‌کننده اول از مخزن (غیرمسدودکننده) تا همه نصب‌های جدید
+    # همان تنظیمات امن را داشته باشند و کسی FloodWait کالیبراسیون نخورد.
+    try:
+        st["_pace_profile_task"] = asyncio.create_task(send_gate.refresh_profile())
+    except Exception:
+        pass
     _v3x_start_rgb_theme(page)
 
     file_picker = None
@@ -2709,7 +2920,12 @@ async def main(page: ft.Page):
                     if kind == "flood" or w is not None:
                         flood_retries += 1
                         w_eff = w if w is not None else 5.0
-                        slp, new_ep, _left = await send_gate.on_flood(w_eff, peer_key)
+                        _ex_nm = type(ex).__name__.lower()
+                        _ex_s = str(ex).lower()
+                        _flood_scope = "peer" if ("slowmode" in _ex_nm or "slow_mode" in _ex_s or "slowmode" in _ex_s) else "both"
+                        slp, new_ep, _left = await send_gate.on_flood(w_eff, peer_key, _flood_scope)
+                        # همه خطاها از جمله FloodWait شفاف در UI نمایش داده می‌شوند؛
+                        # جلوگیری از وقوع FloodWait با دروازه یکنواخت انجام می‌شود.
                         if flood_box is not None: flood_box[0] = max(1, int(round(slp)))
                         if new_ep:
                             st["_last_send_err"] = f"محدودیت سرور (FloodWait {int(round(slp))}ث) — مکث کامل و ادامه خودکار"
@@ -4087,7 +4303,13 @@ async def main(page: ft.Page):
                     if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
                         _le = f" | {st['_last_send_err']}" if st.get("_last_send_err") else ""
                         _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}{_le}"
-                    set_ms((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
+                    _pace_note = ""
+                    try:
+                        if send_gate.peer_ceiling > 0 or send_gate.global_ceiling > 0 or send_gate.peer_gap > send_gate._MIN_PEER_GAP + 1e-4:
+                            _pace_note = f" | گام امن: {send_gate.peer_gap:.2f}s"
+                    except Exception:
+                        pass
+                    set_ms((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag + _pace_note, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ms(f"❌ خطا: {ex}", RED_NEON)
                 finally:
@@ -4201,7 +4423,13 @@ async def main(page: ft.Page):
                     if st.get("_pause_cnt") or st.get("_timeout_cnt") or st.get("_other_err_cnt"):
                         _le = f" | {st['_last_send_err']}" if st.get("_last_send_err") else ""
                         _diag = f" | مکث: {st.get('_pause_cnt',0)}({st.get('_pause_sec',0)}ث) TO:{st.get('_timeout_cnt',0)} E:{st.get('_other_err_cnt',0)}{_le}"
-                    set_ts((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag, "#10B981" if was_running else "#F59E0B")
+                    _pace_note = ""
+                    try:
+                        if send_gate.peer_ceiling > 0 or send_gate.global_ceiling > 0 or send_gate.peer_gap > send_gate._MIN_PEER_GAP + 1e-4:
+                            _pace_note = f" | گام امن: {send_gate.peer_gap:.2f}s"
+                    except Exception:
+                        pass
+                    set_ts((f"✅ پایان ارسال: {box['done']}/{total}" if was_running else f"⛔ متوقف شد: {box['done']}/{total}") + _diag + _pace_note, "#10B981" if was_running else "#F59E0B")
                 except Exception as ex:
                     set_ts(f"❌ خطا: {ex}", RED_NEON)
                 finally:

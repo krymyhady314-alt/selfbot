@@ -1,0 +1,1777 @@
+name: Build V3X Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter 3.24.5
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+
+      - name: Cache Gradle & Configure Google Maven Mirror (Fix 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/gradle.properties
+          org.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC
+          org.gradle.workers.max=2
+          org.gradle.daemon=false
+          systemProp.http.keepAlive=true
+          systemProp.https.keepAlive=true
+          EOF
+
+          cat << 'EOF' > ~/.gradle/init.d/mirror.gradle
+          def mirrorMaven = { RepositoryHandler repos ->
+              repos.withType(MavenArtifactRepository).configureEach { repo ->
+                  def u = repo.url.toString()
+                  if (u.contains('repo.maven.apache.org/maven2') || u.contains('repo1.maven.org/maven2')) {
+                      repo.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                  }
+              }
+          }
+          gradle.settingsEvaluated { settings ->
+              mirrorMaven(settings.pluginManagement.repositories)
+              if (settings.metaClass.respondsTo(settings, 'getDependencyResolutionManagement')) {
+                  mirrorMaven(settings.dependencyResolutionManagement.repositories)
+              }
+          }
+          gradle.projectsLoaded {
+              rootProject.allprojects {
+                  mirrorMaven(buildscript.repositories)
+                  mirrorMaven(repositories)
+              }
+          }
+          EOF
+
+      - name: Restore Gradle Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-v3x-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-v3x-
+
+      - name: Accept Android Licenses
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: Install Flet CLI 0.25.2
+        run: |
+          python -m pip install --upgrade pip
+          pip install "flet==0.25.2"
+
+      - name: Bundle splusthon & Flet 0.25.2 Compatibility Shim
+        run: |
+          python - << 'EOF'
+          import pathlib
+          import py_compile
+          import shutil
+          import subprocess
+          import sys
+
+          main_py = pathlib.Path("main.py")
+          if not main_py.exists():
+              raise FileNotFoundError("main.py not found!")
+          py_compile.compile(str(main_py), doraise=True)
+
+          android_flet_dists = {
+              "flet", "flet-core", "httpx", "httpcore", "anyio",
+              "certifi", "h11", "idna", "sniffio", "repath", "typing-extensions",
+              "pip", "setuptools", "wheel", "distribute", "pkg-resources"
+          }
+          android_flet_mods = set(sys.stdlib_module_names) | {
+              "flet", "flet_core", "httpx", "httpcore", "anyio",
+              "certifi", "h11", "idna", "sniffio", "repath", "typing_extensions"
+          }
+
+          pkg_dir = pathlib.Path("/tmp/splusthon_raw")
+          if pkg_dir.exists():
+              shutil.rmtree(pkg_dir)
+          pkg_dir.mkdir(parents=True)
+
+          subprocess.check_call([
+              sys.executable, "-m", "pip", "install",
+              "--no-cache-dir",
+              "--target", str(pkg_dir),
+              "splusthon",
+              "telethon",
+          ])
+
+          android_wheel_pkgs = set()
+          skip_top_items = set()
+
+          for di in pkg_dir.glob("*.dist-info"):
+              dist_name = di.name.split("-")[0]
+              meta = di / "METADATA"
+              if meta.exists():
+                  for line in meta.read_text(errors="ignore").splitlines():
+                      if line.startswith("Name: "):
+                          dist_name = line.split(":", 1)[1].strip()
+                          break
+              norm_name = dist_name.lower().replace("_", "-")
+
+              rec_tops = set()
+              top_file = di / "top_level.txt"
+              if top_file.exists():
+                  for t in top_file.read_text(errors="ignore").splitlines():
+                      if t.strip():
+                          rec_tops.add(t.strip())
+              else:
+                  rec_tops.add(norm_name.replace("-", "_"))
+
+              has_native = False
+              record_file = di / "RECORD"
+              if record_file.exists():
+                  for row in record_file.read_text(errors="ignore").splitlines():
+                      rel = row.split(",", 1)[0].strip()
+                      if not rel or rel.startswith(".."):
+                          continue
+                      p0 = rel.split("/", 1)[0]
+                      if not p0.endswith((".dist-info", ".egg-info", ".data")):
+                          rec_tops.add(p0)
+                      if rel.endswith((".so", ".pyd", ".dll", ".dylib")):
+                          has_native = True
+
+              if norm_name in android_flet_dists:
+                  skip_top_items.update(rec_tops)
+                  continue
+
+              if has_native:
+                  probe = subprocess.run(
+                      [
+                          sys.executable, "-m", "pip", "install",
+                          "--dry-run", "--ignore-installed", "--no-deps",
+                          "--platform", "android_21_arm64_v8a",
+                          "--python-version", "3.12",
+                          "--only-binary=:all:",
+                          "--extra-index-url", "https://pypi.flet.dev",
+                          dist_name,
+                      ],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if probe.returncode == 0:
+                      android_wheel_pkgs.add(dist_name)
+                      skip_top_items.update(rec_tops)
+
+          vendor_dir = pathlib.Path("_vendor")
+          if vendor_dir.exists():
+              shutil.rmtree(vendor_dir)
+          vendor_dir.mkdir()
+
+          for item in pkg_dir.iterdir():
+              name = item.name
+              if name.endswith((".dist-info", ".egg-info", ".libs", ".so", ".pyd", ".dll", ".dylib")):
+                  continue
+              if name in ("bin", "__pycache__") or name in skip_top_items:
+                  continue
+              base_mod = name[:-3] if name.endswith(".py") else name
+              if base_mod in android_flet_mods:
+                  continue
+
+              dest = vendor_dir / name
+              if item.is_dir():
+                  shutil.copytree(
+                      item,
+                      dest,
+                      ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", "*.so", "*.pyd", "*.dll", "*.dylib"),
+                  )
+              elif item.is_file() and item.suffix == ".py":
+                  shutil.copy2(item, dest)
+
+          for bad in list(vendor_dir.rglob("*")):
+              if bad.is_file() and bad.suffix in (".so", ".pyd", ".dll", ".dylib"):
+                  bad.unlink()
+
+          if not ((vendor_dir / "splusthon").is_dir() or (vendor_dir / "splusthon.py").is_file()):
+              raise RuntimeError("splusthon missing from _vendor!")
+
+          raw_lines = main_py.read_text(encoding="utf-8").splitlines()
+          future_lines = []
+          body_lines = []
+          for line in raw_lines:
+              if not body_lines and line.startswith("from __future__ import "):
+                  future_lines.append(line)
+              else:
+                  body_lines.append(line)
+
+          indented_body = "\n".join(("    " + l if l.strip() else "") for l in body_lines)
+
+          shim_code = (
+              "import os as _v3x_os, sys as _v3x_sys, traceback as _v3x_tb, inspect as _v3x_inspect\n"
+              "_v3x_root = _v3x_os.path.dirname(_v3x_os.path.abspath(__file__))\n"
+              "_v3x_vendor = _v3x_os.path.join(_v3x_root, '_vendor')\n"
+              "if _v3x_os.path.isdir(_v3x_vendor) and _v3x_vendor not in _v3x_sys.path:\n"
+              "    _v3x_sys.path.append(_v3x_vendor)\n\n"
+              "import flet as _v3x_ft\n\n"
+              "_v3x_ft.Padding.only = staticmethod(lambda left=0, top=0, right=0, bottom=0: _v3x_ft.Padding(left=left, top=top, right=right, bottom=bottom))\n"
+              "_v3x_ft.Padding.all = staticmethod(lambda value: _v3x_ft.Padding(left=value, top=value, right=value, bottom=value))\n"
+              "_v3x_ft.Padding.symmetric = staticmethod(lambda vertical=0, horizontal=0: _v3x_ft.Padding(left=horizontal, top=vertical, right=horizontal, bottom=vertical))\n"
+              "_v3x_ft.Padding.zero = staticmethod(lambda: _v3x_ft.Padding(0, 0, 0, 0))\n\n"
+              "_v3x_ft.Margin.only = staticmethod(lambda left=0, top=0, right=0, bottom=0: _v3x_ft.Margin(left=left, top=top, right=right, bottom=bottom))\n"
+              "_v3x_ft.Margin.all = staticmethod(lambda value: _v3x_ft.Margin(left=value, top=value, right=value, bottom=value))\n"
+              "_v3x_ft.Margin.symmetric = staticmethod(lambda vertical=0, horizontal=0: _v3x_ft.Margin(left=horizontal, top=vertical, right=horizontal, bottom=vertical))\n"
+              "_v3x_ft.Margin.zero = staticmethod(lambda: _v3x_ft.Margin(0, 0, 0, 0))\n\n"
+              "_v3x_ft.Border.all = staticmethod(lambda width=1, color=None: _v3x_ft.Border(top=_v3x_ft.BorderSide(width, color), right=_v3x_ft.BorderSide(width, color), bottom=_v3x_ft.BorderSide(width, color), left=_v3x_ft.BorderSide(width, color)))\n"
+              "_v3x_ft.Border.only = staticmethod(lambda left=None, top=None, right=None, bottom=None: _v3x_ft.Border(left=left, top=top, right=right, bottom=bottom))\n"
+              "_v3x_ft.Border.symmetric = staticmethod(lambda vertical=None, horizontal=None: _v3x_ft.Border(top=vertical, bottom=vertical, left=horizontal, right=horizontal))\n\n"
+              "_v3x_ft.BorderRadius.all = staticmethod(lambda value: _v3x_ft.BorderRadius(top_left=value, top_right=value, bottom_left=value, bottom_right=value))\n"
+              "_v3x_ft.BorderRadius.only = staticmethod(lambda top_left=0, top_right=0, bottom_left=0, bottom_right=0: _v3x_ft.BorderRadius(top_left=top_left, top_right=top_right, bottom_left=bottom_left, bottom_right=bottom_right))\n"
+              "_v3x_ft.BorderRadius.horizontal = staticmethod(lambda left=0, right=0: _v3x_ft.BorderRadius(top_left=left, bottom_left=left, top_right=right, bottom_right=right))\n"
+              "_v3x_ft.BorderRadius.vertical = staticmethod(lambda top=0, bottom=0: _v3x_ft.BorderRadius(top_left=top, top_right=top, bottom_left=bottom, bottom_right=bottom))\n\n"
+              "_v3x_aligns = {\n"
+              "    'CENTER': (0, 0), 'TOP_LEFT': (-1, -1), 'TOP_CENTER': (0, -1), 'TOP_RIGHT': (1, -1),\n"
+              "    'CENTER_LEFT': (-1, 0), 'CENTER_RIGHT': (1, 0), 'BOTTOM_LEFT': (-1, 1), 'BOTTOM_CENTER': (0, 1), 'BOTTOM_RIGHT': (1, 1)\n"
+              "}\n"
+              "for _k, (_ax, _ay) in _v3x_aligns.items():\n"
+              "    setattr(_v3x_ft.Alignment, _k, _v3x_ft.Alignment(_ax, _ay))\n"
+              "    setattr(_v3x_ft.Alignment, _k.lower(), _v3x_ft.Alignment(_ax, _ay))\n\n"
+              "if not hasattr(_v3x_ft, 'Button'):\n"
+              "    def _v3x_btn(*args, **kwargs):\n"
+              "        if args and not isinstance(args[0], str) and 'content' not in kwargs:\n"
+              "            kwargs['content'] = args[0]\n"
+              "            args = args[1:]\n"
+              "        return _v3x_ft.ElevatedButton(*args, **kwargs)\n"
+              "    _v3x_ft.Button = _v3x_btn\n\n"
+          )
+
+          wrapped_main = "\n".join(future_lines) + ("\n" if future_lines else "") + shim_code + (
+              "_v3x_orig_app = _v3x_ft.app\n\n"
+              "def _v3x_show_err(page: _v3x_ft.Page, title: str, err: str):\n"
+              "    try:\n"
+              "        page.clean()\n"
+              "        page.bgcolor = '#030306'\n"
+              "        page.scroll = _v3x_ft.ScrollMode.AUTO\n"
+              "        page.padding = 16\n"
+              "        page.add(\n"
+              "            _v3x_ft.Text(title, color='#FF3B30', size=18, weight=_v3x_ft.FontWeight.BOLD),\n"
+              "            _v3x_ft.Text(err, color='#FFFFFF', size=12, selectable=True),\n"
+              "        )\n"
+              "        page.update()\n"
+              "    except Exception:\n"
+              "        pass\n\n"
+              "def _v3x_patch_page(page: _v3x_ft.Page):\n"
+              "    if not hasattr(page, 'show_dialog') and hasattr(page, 'open'):\n"
+              "        page.show_dialog = page.open\n"
+              "    if not hasattr(page, 'pop_dialog') and hasattr(page, 'close'):\n"
+              "        page.pop_dialog = page.close\n"
+              "    try:\n"
+              "        if page.theme is None:\n"
+              "            page.theme = _v3x_ft.Theme()\n"
+              "        page.theme.page_transitions = _v3x_ft.PageTransitionsTheme(\n"
+              "            android=_v3x_ft.PageTransitionTheme.NONE,\n"
+              "            ios=_v3x_ft.PageTransitionTheme.NONE,\n"
+              "        )\n"
+              "    except Exception:\n"
+              "        pass\n\n"
+              "def _v3x_safe_app(target, *args, **kwargs):\n"
+              "    if _v3x_inspect.iscoroutinefunction(target):\n"
+              "        async def _w_async(page: _v3x_ft.Page):\n"
+              "            _v3x_patch_page(page)\n"
+              "            page.bgcolor = '#030306'\n"
+              "            page.update()\n"
+              "            try:\n"
+              "                return await target(page)\n"
+              "            except Exception:\n"
+              "                _v3x_show_err(page, 'V3X Runtime Error', _v3x_tb.format_exc())\n"
+              "        return _v3x_orig_app(_w_async, *args, **kwargs)\n"
+              "    else:\n"
+              "        def _w_sync(page: _v3x_ft.Page):\n"
+              "            _v3x_patch_page(page)\n"
+              "            page.bgcolor = '#030306'\n"
+              "            page.update()\n"
+              "            try:\n"
+              "                return target(page)\n"
+              "            except Exception:\n"
+              "                _v3x_show_err(page, 'V3X Runtime Error', _v3x_tb.format_exc())\n"
+              "        return _v3x_orig_app(_w_sync, *args, **kwargs)\n\n"
+              "_v3x_ft.app = _v3x_safe_app\n\n"
+              "try:\n"
+              f"{indented_body}\n"
+              "except SystemExit:\n"
+              "    raise\n"
+              "except Exception:\n"
+              "    _v3x_err = _v3x_tb.format_exc()\n"
+              "    _v3x_orig_app(lambda p: _v3x_show_err(p, 'V3X Startup Error', _v3x_err))\n"
+          )
+
+          main_py.write_text(wrapped_main, encoding="utf-8")
+          py_compile.compile(str(main_py), doraise=True)
+
+          reqs = ["flet==0.25.2"] + sorted(android_wheel_pkgs)
+          pathlib.Path("requirements.txt").write_text("\n".join(reqs) + "\n")
+          deps_toml = ", ".join(f'"{r}"' for r in reqs)
+          pyproject = (
+              '[project]\n'
+              'name = "v3x-selfbot"\n'
+              'version = "2.4.0"\n'
+              'description = "V3X Selfbot for SoroushPlus"\n'
+              'requires-python = ">=3.9"\n'
+              f'dependencies = [{deps_toml}]\n\n'
+              '[tool.flet]\n'
+              'org = "ir.v3xsys"\n'
+              'product = "V3X Selfbot"\n'
+              'company = "V3X"\n\n'
+              '[tool.flet.android]\n'
+              'min_sdk_version = 21\n'
+              'target_sdk_version = 33\n\n'
+              '[tool.flet.flutter]\n'
+              'build_args = ["--target-platform", "android-arm64", "--obfuscate", "--split-debug-info=/tmp/v3x-symbols"]\n'
+          )
+          pathlib.Path("pyproject.toml").write_text(pyproject)
+          EOF
+
+      - name: Prepare 64-bit Size Optimization Scripts
+        run: |
+          set -euo pipefail
+          cat << 'V3X_PRUNE_EOF' > /tmp/v3x_prune_bundle.py
+          import importlib.util
+          import marshal
+          import os
+          import struct
+          import sys
+          import tempfile
+          import zipfile
+
+
+          KEEP_ENCODINGS = {
+              "__init__", "aliases", "utf_8", "utf_8_sig", "ascii", "latin_1", "utf_16",
+              "utf_16_be", "utf_16_le", "utf_32", "utf_32_be", "utf_32_le", "utf_7",
+              "unicode_escape", "raw_unicode_escape", "charmap", "idna", "punycode",
+              "undefined", "cp1252", "cp1256",
+          }
+          DROP_MODULES = {
+              "_decimal", "_lzma", "_bz2", "pyexpat", "_elementtree", "_multiprocessing",
+              "_codecs_cn", "_codecs_jp", "_codecs_kr", "_codecs_tw", "_codecs_hk",
+              "_codecs_iso2022", "_multibytecodec", "audioop", "ossaudiodev", "termios",
+              "_lsprof", "resource", "syslog", "_xxsubinterpreters", "_xxinterpchannels",
+              "mmap", "_csv", "cmath", "_statistics", "_zoneinfo",
+          }
+          DROP_STDLIB_PKGS = {
+              "multiprocessing", "xml", "xmlrpc", "unittest", "doctest", "pdb", "pydoc",
+              "pydoc_data", "tarfile", "mailbox", "imaplib", "smtplib", "nntplib", "ftplib",
+              "poplib", "telnetlib", "venv", "ensurepip", "idlelib", "tkinter", "turtle",
+              "turtledemo", "curses", "dbm", "tomllib", "tty", "pty", "wave", "aifc",
+              "sunau", "chunk", "sndhdr", "imghdr", "uu", "xdrlib", "plistlib", "zoneinfo",
+              "csv",
+          }
+          DROP_STDLIB_SUBPATHS = {
+              "email/mime", "http/server.pyc", "urllib/robotparser.pyc", "ctypes/macholib",
+              "ctypes/_aix.pyc", "ctypes/wintypes.pyc",
+          }
+          DROP_ROOT_FILES = {
+              "_pydecimal.pyc", "decimal.pyc", "doctest.pyc", "pdb.pyc", "pydoc.pyc",
+              "bdb.pyc", "cmd.pyc", "pstats.pyc", "profile.pyc", "cProfile.pyc", "trace.pyc",
+              "symtable.pyc", "pyclbr.pyc", "modulefinder.pyc", "compileall.pyc",
+              "py_compile.pyc", "code.pyc", "codeop.pyc", "tarfile.pyc", "mailbox.pyc",
+              "imaplib.pyc", "smtplib.pyc", "nntplib.pyc", "ftplib.pyc", "poplib.pyc",
+              "telnetlib.pyc", "cgi.pyc", "cgitb.pyc", "aifc.pyc", "sunau.pyc", "wave.pyc",
+              "chunk.pyc", "sndhdr.pyc", "imghdr.pyc", "uu.pyc", "xdrlib.pyc",
+              "plistlib.pyc", "optparse.pyc", "getopt.pyc", "argparse.pyc", "pipes.pyc",
+              "pty.pyc", "tty.pyc", "sched.pyc", "crypt.pyc", "fileinput.pyc", "timeit.pyc",
+              "lzma.pyc", "bz2.pyc", "mailcap.pyc", "shelve.pyc", "zipapp.pyc",
+              "filecmp.pyc", "_osx_support.pyc", "_aix_support.pyc", "ntpath.pyc",
+              "nturl2path.pyc", "_py_abc.pyc", "statistics.pyc", "fractions.pyc",
+              "numbers.pyc", "_pylong.pyc", "_pyio.pyc", "pickletools.pyc",
+              "configparser.pyc", "zipfile.pyc", "zipfile", "_sysconfigdata__linux_.pyc",
+              "sysconfig.pyc", "_pydatetime.pyc", "stringprep.pyc", "glob.pyc",
+              "graphlib.pyc", "csv.pyc", "pprint.pyc", "socketserver.pyc",
+          }
+          DROP_EXTRA_BUNDLE = {
+              "stdlib/logging/handlers.pyc", "stdlib/logging/config.pyc",
+              "stdlib/concurrent/futures/process.pyc", "stdlib/gettext.pyc",
+              "stdlib/tracemalloc.pyc", "stdlib/runpy.pyc", "stdlib/json/tool.pyc",
+              "stdlib/asyncio/__main__.pyc", "stdlib/sqlite3/__main__.pyc",
+              "stdlib/zipfile/__main__.pyc", "stdlib/email/architecture.rst",
+              "stdlib/asyncio/proactor_events.pyc", "stdlib/asyncio/windows_events.pyc",
+              "stdlib/asyncio/windows_utils.pyc",
+          }
+          DROP_STDLIB_PREFIXES = ("stdlib/zipfile/", "stdlib/importlib/metadata/")
+
+
+          def is_dropped(name):
+              if name.startswith("modules/"):
+                  return name[8:].split(".")[0] in DROP_MODULES
+              if name.startswith("stdlib/"):
+                  rest = name[7:]
+                  if "/" in rest:
+                      top = rest.split("/")[0]
+                      if top == "encodings":
+                          fn = rest.split("/")[1]
+                          base = fn[:-4] if fn.endswith(".pyc") else fn[:-3]
+                          return base not in KEEP_ENCODINGS
+                      if rest in DROP_STDLIB_SUBPATHS:
+                          return True
+                      if any(rest.startswith(sp + "/") for sp in DROP_STDLIB_SUBPATHS if "/" in sp):
+                          return True
+                      if rest.startswith("email/mime/"):
+                          return True
+                      if top == "ctypes" and rest.startswith("ctypes/macholib/"):
+                          return True
+                      return top in DROP_STDLIB_PKGS
+                  return rest in DROP_ROOT_FILES
+              return False
+
+
+          def find_stdlib_dir():
+              ver = "%d.%d" % (sys.version_info.major, sys.version_info.minor)
+              cands = []
+              for base in (sys.base_prefix, sys.prefix):
+                  cands.append(os.path.join(base, "lib", "python" + ver))
+                  cands.append(os.path.join(base, "Lib"))
+                  cands.append(os.path.join(base, "lib", "python" + ver.split(".")[0] + "." + ver.split(".")[1]))
+              for c in cands:
+                  if os.path.isfile(os.path.join(c, "os.py")) and os.path.isdir(os.path.join(c, "importlib")):
+                      return c
+              return None
+
+
+          def compile_pyc(src_bytes, name):
+              code = compile(src_bytes, name, "exec", optimize=2, dont_inherit=True)
+              return importlib.util.MAGIC_NUMBER + struct.pack("<III", 0, 0, 0) + marshal.dumps(code)
+
+
+          def map_stdlib_source(name, stdlib_dir):
+              rest = name[len("stdlib/"):-4]
+              parts = rest.split("/")
+              if parts[-1] == "__init__":
+                  return os.path.join(stdlib_dir, *parts[:-1], "__init__.py")
+              return os.path.join(stdlib_dir, *parts) + ".py"
+
+
+          def make_zipinfo(name, ext_attr, create_system):
+              zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+              zi.compress_type = zipfile.ZIP_STORED
+              zi.create_system = create_system
+              zi.external_attr = ext_attr
+              if any(ord(ch) > 127 for ch in name):
+                  zi.flag_bits |= 0x800
+              return zi
+
+
+          def write_store_zip(path, entries):
+              """entries: iterable of (name, data, external_attr, create_system)."""
+              fd, tmp = tempfile.mkstemp(prefix=".v3x_zip_", dir=os.path.dirname(os.path.abspath(path)))
+              os.close(fd)
+              try:
+                  with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zf:
+                      for name, data, ext_attr, create_system in entries:
+                          zf.writestr(make_zipinfo(name, ext_attr, create_system), data)
+                  os.replace(tmp, path)
+              finally:
+                  if os.path.exists(tmp):
+                      os.remove(tmp)
+
+
+          def process_bundle(path):
+              stdlib_dir = find_stdlib_dir()
+              if stdlib_dir:
+                  print("Using stdlib for pyc recompile:", stdlib_dir, flush=True)
+              else:
+                  print("WARNING: local stdlib dir not found; keeping original pyc files", flush=True)
+              with zipfile.ZipFile(path, "r") as zf:
+                  entries = []
+                  for info in zf.infolist():
+                      if info.is_dir():
+                          continue
+                      name = info.filename
+                      if is_dropped(name):
+                          continue
+                      if name in DROP_EXTRA_BUNDLE or name.startswith(DROP_STDLIB_PREFIXES):
+                          continue
+                      data = zf.read(info.filename)
+                      if stdlib_dir and name.startswith("stdlib/") and name.endswith(".pyc"):
+                          src_path = map_stdlib_source(name, stdlib_dir)
+                          if os.path.isfile(src_path):
+                              try:
+                                  with open(src_path, "rb") as f:
+                                      src = f.read()
+                                  new_data = compile_pyc(src, name)
+                                  if len(new_data) < len(data):
+                                      data = new_data
+                              except Exception:
+                                  pass
+                      entries.append((name, data, info.external_attr, info.create_system or 3))
+              old_size = os.path.getsize(path)
+              write_store_zip(path, entries)
+              print("Bundle optimized: %d entries, %d -> %d bytes" % (len(entries), old_size, os.path.getsize(path)), flush=True)
+
+
+          def process_site_archive(archive_path):
+              site_root = os.environ.get("SERIOUS_PYTHON_SITE_PACKAGES", "")
+              src_dir = os.path.join(site_root, "arm64-v8a") if site_root else ""
+              entries = []
+              if src_dir and os.path.isdir(src_dir):
+                  for dp, dn, fn in os.walk(src_dir):
+                      dn[:] = sorted(d for d in dn if d != "__pycache__")
+                      fn.sort()
+                      for f in fn:
+                          p = os.path.join(dp, f)
+                          arc = os.path.relpath(p, src_dir).replace("\\", "/")
+                          with open(p, "rb") as fh:
+                              data = fh.read()
+                          mode = 0o100755 if arc.endswith(".so") else 0o100644
+                          entries.append((arc, data, mode << 16, 3))
+              else:
+                  with zipfile.ZipFile(archive_path, "r") as zf:
+                      for info in zf.infolist():
+                          if info.is_dir():
+                              continue
+                          entries.append((info.filename, zf.read(info.filename), info.external_attr, info.create_system or 3))
+              old_size = os.path.getsize(archive_path)
+              write_store_zip(archive_path, entries)
+              print("Site archive stored: %d entries, %d -> %d bytes" % (len(entries), old_size, os.path.getsize(archive_path)), flush=True)
+
+
+          def main():
+              if len(sys.argv) < 3:
+                  raise SystemExit("usage: v3x_prune_bundle.py bundle|rezip-site <path>")
+              mode, path = sys.argv[1], sys.argv[2]
+              if mode == "bundle":
+                  process_bundle(path)
+              elif mode == "rezip-site":
+                  process_site_archive(path)
+              else:
+                  raise SystemExit("unknown mode: " + mode)
+
+
+          if __name__ == "__main__":
+              main()
+          V3X_PRUNE_EOF
+          cat << 'V3X_OPTIMIZE_EOF' > /tmp/v3x_optimize.py
+          import ast
+          import fnmatch
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import shutil
+          import sys
+          import urllib.parse
+          import zipfile
+
+
+          EXCLUDED_TOP = {
+              "build", ".git", ".github", ".gitignore", "assets", "index.html", "server.py",
+              "ota_patch.py", "pace_profile.json", "vercel.json", "requirements.txt",
+              "pyproject.toml",
+          }
+          VENDOR_DROP_DIRS = ("attr", "attrs", "aiohappyeyeballs", "aiosignal")
+          SITE_DROP_PKGS = set()
+          SITE_DROP_PATHS = (
+              "certifi/tests", "oauthlib/oauth1", "anyio/_backends/_trio.py",
+              "anyio/pytest_plugin.py", "httpcore/_async/http2.py",
+              "httpcore/_sync/http2.py", "httpcore/_async/socks_proxy.py",
+              "httpcore/_sync/socks_proxy.py", "httpcore/_backends/trio.py",
+              "idna/cli.py", "idna/__main__.py",
+              "aiohttp/pytest_plugin.py", "aiohttp/test_utils.py", "aiohttp/worker.py",
+              "aiohttp/web.py", "aiohttp/web_app.py", "aiohttp/web_exceptions.py",
+              "aiohttp/web_fileresponse.py", "aiohttp/web_log.py",
+              "aiohttp/web_middlewares.py", "aiohttp/web_protocol.py",
+              "aiohttp/web_request.py", "aiohttp/web_response.py",
+              "aiohttp/web_routedef.py", "aiohttp/web_runner.py",
+              "aiohttp/web_server.py", "aiohttp/web_urldispatcher.py",
+              "aiohttp/web_ws.py",
+          )
+          SITE_DROP_SO_PREFIXES = (
+              "aiohttp/_http_parser", "aiohttp/_http_writer", "yarl/_quoting_c",
+          )
+          STUB_ICONS = """class _V3XIconsMeta(type):
+              def __getattr__(cls, item):
+                  if item.startswith('_'):
+                      raise AttributeError(item)
+                  return item.lower()
+
+
+          class icons(metaclass=_V3XIconsMeta):
+              pass
+
+
+          class Icons(metaclass=_V3XIconsMeta):
+              pass
+          """
+          STUB_CUPERTINO = """class _V3XCupertinoIconsMeta(type):
+              def __getattr__(cls, item):
+                  if item.startswith('_'):
+                      raise AttributeError(item)
+                  return 'cupertino_' + item.lower()
+
+
+          class cupertino_icons(metaclass=_V3XCupertinoIconsMeta):
+              pass
+
+
+          class CupertinoIcons(metaclass=_V3XCupertinoIconsMeta):
+              pass
+          """
+
+
+          class StripDoc(ast.NodeTransformer):
+              @staticmethod
+              def strip_body(body):
+                  if (
+                      body
+                      and isinstance(body[0], ast.Expr)
+                      and isinstance(body[0].value, ast.Constant)
+                      and isinstance(body[0].value.value, str)
+                  ):
+                      return body[1:]
+                  return body
+
+              def visit_Module(self, node):
+                  node.body = self.strip_body(node.body)
+                  self.generic_visit(node)
+                  return node
+
+              def visit_FunctionDef(self, node):
+                  node.body = self.strip_body(node.body) or [ast.Pass()]
+                  self.generic_visit(node)
+                  return node
+
+              def visit_AsyncFunctionDef(self, node):
+                  node.body = self.strip_body(node.body) or [ast.Pass()]
+                  self.generic_visit(node)
+                  return node
+
+              def visit_ClassDef(self, node):
+                  node.body = self.strip_body(node.body) or [ast.Pass()]
+                  self.generic_visit(node)
+                  return node
+
+
+          def docstrip_source(src):
+              if "__doc__" in src or "getdoc" in src:
+                  return src
+              try:
+                  tree = ast.parse(src)
+                  tree = StripDoc().visit(tree)
+                  ast.fix_missing_locations(tree)
+                  new_src = ast.unparse(tree)
+                  compile(new_src, "<v3x-docstrip>", "exec")
+                  return new_src
+              except Exception:
+                  return src
+
+
+          def find_flutter_dir():
+              cwd = pathlib.Path.cwd().resolve()
+              cands = [cwd, cwd / "build" / "flutter", cwd.parent, pathlib.Path(__file__).resolve().parent]
+              for c in cands:
+                  if (c / "app" / "app.zip").is_file():
+                      return c
+              raise RuntimeError("app/app.zip not found from cwd=%s" % cwd)
+
+
+          def find_plugin_build_gradle(flutter_dir):
+              package_cfg = flutter_dir / ".dart_tool" / "package_config.json"
+              if package_cfg.is_file():
+                  try:
+                      data = json.loads(package_cfg.read_text(encoding="utf-8"))
+                      for pkg in data.get("packages", []):
+                          if pkg.get("name") != "serious_python_android":
+                              continue
+                          uri = pkg.get("rootUri", "")
+                          if uri.startswith("file:"):
+                              raw_path = urllib.parse.unquote(urllib.parse.urlparse(uri).path)
+                              if os.name == "nt" and re.match(r"^/[A-Za-z]:", raw_path):
+                                  raw_path = raw_path[1:]
+                              plugin_root = pathlib.Path(raw_path)
+                          else:
+                              plugin_root = (package_cfg.parent / urllib.parse.unquote(uri)).resolve()
+                          gradle = plugin_root / "android" / "build.gradle"
+                          if gradle.is_file():
+                              return gradle
+                  except Exception as exc:
+                      print("package_config parse warning:", exc, flush=True)
+              cands = sorted(pathlib.Path.home().glob(".pub-cache/hosted/pub.dev/serious_python_android-*/android/build.gradle"))
+              if cands:
+                  return cands[-1]
+              raise RuntimeError("serious_python_android plugin build.gradle not found")
+
+
+          def patch_gradle_abi(gradle_path):
+              text = gradle_path.read_text(encoding="utf-8")
+              new_text = re.sub(r"abiFilters\s+[^\n]+", "abiFilters 'arm64-v8a'", text)
+              if new_text != text:
+                  gradle_path.write_text(new_text, encoding="utf-8")
+                  print("Patched abiFilters:", gradle_path, flush=True)
+
+
+          PLUGIN_HOOKS = """
+          // V3X_SIZE_OPT_BEGIN
+          tasks.named("untarFile_arm64-v8a").configure {
+              doLast {
+                  def v3xBundle = project.file("src/main/jniLibs/arm64-v8a/libpythonbundle.so")
+                  if (v3xBundle.exists()) {
+                      project.exec {
+                          commandLine "python3", "/tmp/v3x_prune_bundle.py", "bundle", v3xBundle.absolutePath
+                      }
+                  }
+              }
+          }
+          tasks.named("zipSitePackages_arm64-v8a").configure {
+              doLast {
+                  def v3xSite = project.file("src/main/jniLibs/arm64-v8a/libpythonsitepackages.so")
+                  if (v3xSite.exists()) {
+                      project.exec {
+                          commandLine "python3", "/tmp/v3x_prune_bundle.py", "rezip-site", v3xSite.absolutePath
+                      }
+                  }
+              }
+          }
+          // V3X_SIZE_OPT_END
+          """
+
+
+          def patch_plugin_hooks(gradle_path):
+              text = gradle_path.read_text(encoding="utf-8")
+              if "V3X_SIZE_OPT_BEGIN" not in text:
+                  if not text.endswith("\n"):
+                      text += "\n"
+                  text += PLUGIN_HOOKS
+                  gradle_path.write_text(text, encoding="utf-8")
+                  print("Patched plugin size hooks:", gradle_path, flush=True)
+
+
+          def make_stored_zip(entries):
+              """entries: iterable of (name, bytes). Returns bytes of a sorted STORE zip."""
+              import io
+
+              out = io.BytesIO()
+              with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as zf:
+                  for name, data in entries:
+                      zi = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                      zi.compress_type = zipfile.ZIP_STORED
+                      zi.create_system = 3
+                      zi.external_attr = 0o100644 << 16
+                      if any(ord(ch) > 127 for ch in name):
+                          zi.flag_bits |= 0x800
+                      zf.writestr(zi, data)
+              return out.getvalue()
+
+
+          def optimize_app_zip(app_zip):
+              with zipfile.ZipFile(app_zip, "r") as zf:
+                  raw = {}
+                  for info in zf.infolist():
+                      if info.is_dir():
+                          continue
+                      name = info.filename
+                      parts = name.split("/")
+                      if parts[0] in EXCLUDED_TOP:
+                          continue
+                      if "__pycache__" in parts:
+                          continue
+                      if name.endswith((".pyc", ".pyo")):
+                          continue
+                      if name.startswith("_vendor/") and len(parts) > 1 and parts[1] in ("attr", "attrs", "aiohappyeyeballs", "aiosignal"):
+                          continue
+                      raw[name] = zf.read(info.filename)
+
+              processed = {}
+              for name, data in raw.items():
+                  if name != "main.py" and name.endswith(".py") and "/errors/" not in ("/" + name):
+                      try:
+                          src = data.decode("utf-8")
+                          new_src = docstrip_source(src)
+                          new_data = new_src.encode("utf-8")
+                          if len(new_data) < len(data):
+                              data = new_data
+                      except Exception:
+                          pass
+                  processed[name] = data
+
+              names = sorted(processed)
+              names_set = set(names)
+              rest = []
+              pairs = []
+              for name in names:
+                  if name.startswith("_vendor/splusthon/"):
+                      rel = name[len("_vendor/splusthon/"):]
+                      mate = "_vendor/telethon/" + rel
+                      pairs.append((name, processed[name]))
+                      if mate in names_set:
+                          pairs.append((mate, processed[mate]))
+                  elif name.startswith("_vendor/telethon/"):
+                      mate = "_vendor/splusthon/" + name[len("_vendor/telethon/"):]
+                      if mate not in names_set:
+                          pairs.append((name, processed[name]))
+                  else:
+                      rest.append((name, processed[name]))
+
+              ordered = rest + pairs
+              blob = make_stored_zip(ordered)
+              tmp = str(app_zip) + ".v3x_tmp"
+              with open(tmp, "wb") as fh:
+                  fh.write(blob)
+              os.replace(tmp, app_zip)
+              digest = hashlib.sha256(blob).hexdigest()
+              with open(str(app_zip) + ".hash", "w", encoding="utf-8") as fh:
+                  fh.write(digest)
+              print("Optimized app.zip: %d entries, %d bytes, sha256=%s" % (len(ordered), len(blob), digest[:16]), flush=True)
+
+
+          def optimize_site_dir(site_dir):
+              if not site_dir.is_dir():
+                  raise RuntimeError("site-packages dir not found: %s" % site_dir)
+              for pkg in SITE_DROP_PKGS:
+                  p = site_dir / pkg
+                  if p.is_dir():
+                      shutil.rmtree(p)
+                  elif p.exists():
+                      p.unlink()
+              for item in list(site_dir.iterdir()):
+                  low = item.name.lower()
+                  if low.endswith((".dist-info", ".egg-info")):
+                      if item.is_dir():
+                          shutil.rmtree(item)
+                      else:
+                          item.unlink()
+              for rel in SITE_DROP_PATHS:
+                  p = site_dir / rel
+                  if p.is_dir():
+                      shutil.rmtree(p)
+                  elif p.exists():
+                      p.unlink()
+              for dp, dn, fn in os.walk(site_dir, topdown=False):
+                  for d in list(dn):
+                      if d == "__pycache__":
+                          shutil.rmtree(os.path.join(dp, d), ignore_errors=True)
+                  for f in fn:
+                      full = os.path.join(dp, f)
+                      rel_arc = os.path.relpath(full, site_dir).replace(os.sep, "/")
+                      if f.endswith((".pyx", ".pxd", ".pxi", ".pyi")):
+                          try:
+                              os.remove(full)
+                          except OSError:
+                              pass
+                      elif f.endswith(".so") and rel_arc.startswith(SITE_DROP_SO_PREFIXES):
+                          try:
+                              os.remove(full)
+                          except OSError:
+                              pass
+              changed = 0
+              for dp, dn, fn in os.walk(site_dir):
+                  for f in fn:
+                      if not f.endswith(".py"):
+                          continue
+                      p = pathlib.Path(dp) / f
+                      rel = str(p.relative_to(site_dir)).replace("\\", "/")
+                      if rel in ("flet/core/icons.py", "flet/core/cupertino_icons.py"):
+                          continue
+                      try:
+                          data = p.read_bytes()
+                          src = data.decode("utf-8")
+                          new_src = docstrip_source(src)
+                          new_data = new_src.encode("utf-8")
+                          if len(new_data) < len(data):
+                              p.write_bytes(new_data)
+                              changed += 1
+                      except Exception:
+                          pass
+              icons = site_dir / "flet" / "core" / "icons.py"
+              cup = site_dir / "flet" / "core" / "cupertino_icons.py"
+              if icons.is_file():
+                  icons.write_text(STUB_ICONS, encoding="utf-8")
+              if cup.is_file():
+                  cup.write_text(STUB_CUPERTINO, encoding="utf-8")
+              print("Optimized site-packages: docstripped %d files" % changed, flush=True)
+
+
+          def main():
+              flutter_dir = find_flutter_dir()
+              build_dir = flutter_dir.parent
+              print("V3X optimize cwd/flutter_dir:", flutter_dir, "build_dir:", build_dir, flush=True)
+              app_gradle = flutter_dir / "android" / "app" / "build.gradle"
+              if app_gradle.is_file():
+                  patch_gradle_abi(app_gradle)
+              else:
+                  raise RuntimeError("app build.gradle not found: %s" % app_gradle)
+              plugin_gradle = find_plugin_build_gradle(flutter_dir)
+              patch_gradle_abi(plugin_gradle)
+              patch_plugin_hooks(plugin_gradle)
+              optimize_app_zip(flutter_dir / "app" / "app.zip")
+              site_dir = build_dir / "site-packages" / "arm64-v8a"
+              optimize_site_dir(site_dir)
+              print("V3X optimize done", flush=True)
+
+
+          if __name__ == "__main__":
+              main()
+          V3X_OPTIMIZE_EOF
+          cat << 'V3X_FINALIZE_EOF' > /tmp/v3x_finalize_apk.py
+          import io
+          import json
+          import os
+          import re
+          import struct
+          import sys
+          import time
+          import zipfile
+          import zlib
+
+          import zopfli.zlib as zopfli_zlib
+
+
+          ZOPFLI_ITERS = 5
+          REPLACED_NAMES = {
+              "assets/flutter_assets/app/app.zip",
+              "lib/arm64-v8a/libpythonbundle.so",
+              "lib/arm64-v8a/libpythonsitepackages.so",
+          }
+          CUPERTINO_ASSET = "packages/cupertino_icons/assets/CupertinoIcons.ttf"
+          CUPERTINO_FONT = "assets/flutter_assets/packages/cupertino_icons/assets/CupertinoIcons.ttf"
+          SIGNATURE_RE = re.compile(r"^META-INF/[^/]+\.(SF|RSA|DSA|EC)$", re.IGNORECASE)
+
+
+          def zopfli_raw(data):
+              if not data:
+                  return b"\x03\x00"
+              return zopfli_zlib.compress(data, numiterations=ZOPFLI_ITERS)[2:-4]
+
+
+          def read_raw_deflate(fh, info):
+              try:
+                  fh.seek(info.header_offset)
+                  header = fh.read(30)
+                  if len(header) != 30:
+                      return None
+                  fields = struct.unpack("<IHHHHHIIIHH", header)
+                  if fields[0] != 0x04034B50:
+                      return None
+                  name_len, extra_len = fields[9], fields[10]
+                  fh.seek(info.header_offset + 30 + name_len + extra_len)
+                  payload = fh.read(info.compress_size)
+                  if len(payload) != info.compress_size:
+                      return None
+                  return payload
+              except Exception:
+                  return None
+
+
+          def smc_read_size(buf, pos):
+              b = buf[pos]
+              pos += 1
+              if b < 254:
+                  return b, pos
+              if b == 254:
+                  return struct.unpack(">H", buf[pos:pos + 2])[0], pos + 2
+              return struct.unpack(">I", buf[pos:pos + 4])[0], pos + 4
+
+
+          def smc_write_size(out, n):
+              if n < 254:
+                  out.append(n)
+              elif n <= 0xFFFF:
+                  out.append(254)
+                  out.extend(struct.pack(">H", n))
+              else:
+                  out.append(255)
+                  out.extend(struct.pack(">I", n))
+
+
+          def smc_decode(buf, pos=0):
+              tag = buf[pos]
+              pos += 1
+              if tag == 0:
+                  return None, pos
+              if tag == 1:
+                  return True, pos
+              if tag == 2:
+                  return False, pos
+              if tag == 3:
+                  return struct.unpack(">i", buf[pos:pos + 4])[0], pos + 4
+              if tag == 4:
+                  return struct.unpack(">q", buf[pos:pos + 8])[0], pos + 8
+              if tag == 6:
+                  return struct.unpack(">d", buf[pos:pos + 8])[0], pos + 8
+              if tag == 7:
+                  n, pos = smc_read_size(buf, pos)
+                  return buf[pos:pos + n].decode("utf-8"), pos + n
+              if tag == 12:
+                  n, pos = smc_read_size(buf, pos)
+                  items = []
+                  for _ in range(n):
+                      item, pos = smc_decode(buf, pos)
+                      items.append(item)
+                  return items, pos
+              if tag == 13:
+                  n, pos = smc_read_size(buf, pos)
+                  result = {}
+                  for _ in range(n):
+                      k, pos = smc_decode(buf, pos)
+                      v, pos = smc_decode(buf, pos)
+                      result[k] = v
+                  return result, pos
+              raise ValueError("unsupported StandardMessageCodec tag %d" % tag)
+
+
+          def smc_encode(value, out):
+              if value is None:
+                  out.append(0)
+              elif value is True:
+                  out.append(1)
+              elif value is False:
+                  out.append(2)
+              elif isinstance(value, str):
+                  raw = value.encode("utf-8")
+                  out.append(7)
+                  smc_write_size(out, len(raw))
+                  out.extend(raw)
+              elif isinstance(value, list):
+                  out.append(12)
+                  smc_write_size(out, len(value))
+                  for item in value:
+                      smc_encode(item, out)
+              elif isinstance(value, dict):
+                  out.append(13)
+                  smc_write_size(out, len(value))
+                  for k, v in value.items():
+                      smc_encode(k, out)
+                      smc_encode(v, out)
+              else:
+                  raise ValueError("unsupported value type: %r" % type(value))
+
+
+          def strip_cupertino_from_manifests(data_by_name):
+              changed = []
+              font_name = "assets/flutter_assets/FontManifest.json"
+              if font_name in data_by_name:
+                  try:
+                      families = json.loads(data_by_name[font_name].decode("utf-8"))
+                      kept = []
+                      for family in families:
+                          fonts = family.get("fonts", [])
+                          if any("cupertino_icons" in str(f.get("asset", "")) for f in fonts):
+                              continue
+                          kept.append(family)
+                      data_by_name[font_name] = json.dumps(kept, separators=(",", ":")).encode("utf-8")
+                      changed.append(font_name)
+                  except Exception as exc:
+                      print("WARNING: FontManifest edit failed:", exc, flush=True)
+              json_name = "assets/flutter_assets/AssetManifest.json"
+              if json_name in data_by_name:
+                  try:
+                      obj = json.loads(data_by_name[json_name].decode("utf-8"))
+                      obj.pop(CUPERTINO_ASSET, None)
+                      data_by_name[json_name] = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+                      changed.append(json_name)
+                  except Exception as exc:
+                      print("WARNING: AssetManifest.json edit failed:", exc, flush=True)
+              bin_name = "assets/flutter_assets/AssetManifest.bin"
+              if bin_name in data_by_name:
+                  try:
+                      raw = data_by_name[bin_name]
+                      manifest, end_pos = smc_decode(raw, 0)
+                      if end_pos != len(raw):
+                          raise ValueError("trailing bytes in AssetManifest.bin")
+                      if isinstance(manifest, dict) and CUPERTINO_ASSET in manifest:
+                          manifest.pop(CUPERTINO_ASSET, None)
+                          out = bytearray()
+                          smc_encode(manifest, out)
+                          data_by_name[bin_name] = bytes(out)
+                          changed.append(bin_name)
+                  except Exception as exc:
+                      print("WARNING: AssetManifest.bin edit failed:", exc, flush=True)
+              if changed:
+                  print("Updated asset manifests:", ", ".join(changed), flush=True)
+
+
+          def local_datetime(info):
+              dt = info.date_time
+              if dt[0] < 1980:
+                  return (0, 0x21)
+              return ((dt[3] << 11) | (dt[4] << 5) | (dt[5] // 2),
+                      ((dt[0] - 1980) << 9) | (dt[1] << 5) | dt[2])
+
+
+          def build_zip(entries):
+              """entries: list of dicts with name, payload, method, crc, usize, external_attr, create_system, date_time"""
+              out = io.BytesIO()
+              central = []
+              for ent in entries:
+                  name_bytes = ent["name"].encode("utf-8")
+                  flags = 0x800 if any(b >= 128 for b in name_bytes) else 0
+                  dos_time, dos_date = local_datetime(ent["info"])
+                  offset = out.tell()
+                  out.write(struct.pack(
+                      "<IHHHHHIIIHH",
+                      0x04034B50, 20, flags, ent["method"], dos_time, dos_date,
+                      ent["crc"], len(ent["payload"]), ent["usize"], len(name_bytes), 0,
+                  ))
+                  out.write(name_bytes)
+                  out.write(ent["payload"])
+                  central.append((name_bytes, flags, ent, offset))
+              cd_offset = out.tell()
+              for name_bytes, flags, ent, offset in central:
+                  dos_time, dos_date = local_datetime(ent["info"])
+                  version_made = ((ent["create_system"] & 0xFF) << 8) | 20
+                  out.write(struct.pack(
+                      "<IHHHHHHIIIHHHHHII",
+                      0x02014B50, version_made, 20, flags, ent["method"], dos_time, dos_date,
+                      ent["crc"], len(ent["payload"]), ent["usize"], len(name_bytes),
+                      0, 0, 0, 0, ent["external_attr"], offset,
+                  ))
+                  out.write(name_bytes)
+              cd_size = out.tell() - cd_offset
+              count = len(central)
+              out.write(struct.pack(
+                  "<IHHHHIIH", 0x06054B50, 0, 0, count, count, cd_size, cd_offset, 0,
+              ))
+              return out.getvalue()
+
+
+          def main():
+              if len(sys.argv) != 3:
+                  raise SystemExit("usage: v3x_finalize_apk.py <input.apk> <output.apk>")
+              src, dst = sys.argv[1], sys.argv[2]
+              t0 = time.time()
+              zf = zipfile.ZipFile(src, "r")
+              data_by_name = {}
+              keep_infos = []
+              replaced_count = 0
+              with open(src, "rb") as fh:
+                  for info in zf.infolist():
+                      if info.is_dir():
+                          continue
+                      name = info.filename
+                      if name.startswith("lib/") and not name.startswith("lib/arm64-v8a/"):
+                          continue
+                      if name.startswith("META-INF/") and (name == "META-INF/MANIFEST.MF" or SIGNATURE_RE.match(name)):
+                          continue
+                      if name == CUPERTINO_FONT or name.endswith("/CupertinoIcons.ttf"):
+                          continue
+                      if name == "assets/flutter_assets/NOTICES.Z":
+                          continue
+                      if name in REPLACED_NAMES:
+                          replaced_count += 1
+                      if name in data_by_name:
+                          raise RuntimeError("duplicate entry in APK: " + name)
+                      data_by_name[name] = zf.read(info)
+                      keep_infos.append(info)
+              zf.close()
+              if replaced_count != 3:
+                  raise RuntimeError("expected 3 packaged Python payloads, found %d" % replaced_count)
+              strip_cupertino_from_manifests(data_by_name)
+
+              entries = []
+              with open(src, "rb") as raw_fh:
+                  for info in keep_infos:
+                      name = info.filename
+                      data = data_by_name[name]
+                      if name == "resources.arsc":
+                          entries.append({
+                              "name": name, "info": info, "method": 0, "crc": zlib.crc32(data) & 0xFFFFFFFF,
+                              "payload": data, "usize": len(data), "external_attr": info.external_attr,
+                              "create_system": info.create_system,
+                          })
+                          continue
+                      if name in REPLACED_NAMES:
+                          payload = zopfli_raw(data)
+                          method = 8
+                          if len(payload) >= len(data):
+                              payload = data
+                              method = 0
+                      elif info.compress_type == zipfile.ZIP_STORED:
+                          entries.append({
+                              "name": name, "info": info, "method": 0, "crc": zlib.crc32(data) & 0xFFFFFFFF,
+                              "payload": data, "usize": len(data), "external_attr": info.external_attr,
+                              "create_system": info.create_system,
+                          })
+                          continue
+                      else:
+                          payload = zopfli_raw(data)
+                          method = 8
+                          orig_raw = read_raw_deflate(raw_fh, info)
+                          if orig_raw is not None and len(orig_raw) <= len(payload):
+                              payload = orig_raw
+                          if len(payload) >= len(data):
+                              payload = data
+                              method = 0
+                      entries.append({
+                          "name": name, "info": info, "method": method, "crc": zlib.crc32(data) & 0xFFFFFFFF,
+                          "payload": payload, "usize": len(data), "external_attr": info.external_attr,
+                          "create_system": info.create_system,
+                      })
+              blob = build_zip(entries)
+              with open(dst, "wb") as out_fh:
+                  out_fh.write(blob)
+              check = zipfile.ZipFile(dst, "r")
+              bad = check.testzip()
+              names = check.namelist()
+              check.close()
+              if bad is not None:
+                  raise RuntimeError("final APK CRC failure at " + bad)
+              for forbidden in ("armeabi-v7a", "x86_64", "x86/"):
+                  if any(n.startswith("lib/" + forbidden) for n in names):
+                      raise RuntimeError("forbidden ABI remained in APK: " + forbidden)
+              print("Final APK rewritten: %d entries, %d bytes, %.2fs, CRC OK" % (len(entries), len(blob), time.time() - t0), flush=True)
+
+
+          if __name__ == "__main__":
+              main()
+          V3X_FINALIZE_EOF
+          chmod +x /tmp/v3x_prune_bundle.py /tmp/v3x_optimize.py /tmp/v3x_finalize_apk.py
+
+      - name: Setup Flutter Hook for Anti-Sleep Android Background Service
+        run: |
+          cat << 'EOF' > /tmp/inject_v3x_service.py
+          import pathlib
+          import re
+          import textwrap
+
+          manifest_path = None
+          for cand in (
+              pathlib.Path("android/app/src/main/AndroidManifest.xml"),
+              pathlib.Path("build/flutter/android/app/src/main/AndroidManifest.xml"),
+          ):
+              if cand.exists():
+                  manifest_path = cand
+                  break
+
+          if manifest_path is None:
+              print("Manifest not found in cwd:", pathlib.Path.cwd())
+              raise SystemExit(0)
+
+          manifest = manifest_path.read_text(encoding="utf-8")
+          perms = [
+              "android.permission.WAKE_LOCK",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+          ]
+          perm_xml = ""
+          for p in perms:
+              if p not in manifest:
+                  perm_xml += f'    <uses-permission android:name="{p}" />\n'
+
+          if perm_xml:
+              manifest = manifest.replace("<application", perm_xml + "    <application", 1)
+
+          service_block = textwrap.dedent("""\
+                  <service
+                      android:name=".V3XKeepAliveService"
+                      android:enabled="true"
+                      android:exported="false"
+                      android:stopWithTask="false"
+                      android:foregroundServiceType="dataSync" />
+                  <receiver
+                      android:name=".V3XBootReceiver"
+                      android:enabled="true"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                      </intent-filter>
+                  </receiver>
+              </application>""")
+
+          if "V3XKeepAliveService" not in manifest:
+              manifest = manifest.replace("</application>", service_block, 1)
+
+          manifest_path.write_text(manifest, encoding="utf-8")
+
+          src_main = manifest_path.parent
+          main_act_files = list(src_main.rglob("MainActivity.*"))
+          if not main_act_files:
+              raise FileNotFoundError("MainActivity file not found!")
+
+          main_act = main_act_files[0]
+          act_text = main_act.read_text(encoding="utf-8")
+          pkg_match = re.search(r"^\s*package\s+([a-zA-Z0-9_.]+)", act_text, re.M)
+          pkg_name = pkg_match.group(1) if pkg_match else "ir.v3xsys.v3x_selfbot"
+          pkg_dir = main_act.parent
+
+          if main_act.suffix == ".java":
+              main_act.unlink()
+              main_act = pkg_dir / "MainActivity.kt"
+
+          main_activity_kt = f"""package {pkg_name}
+
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.provider.Settings
+          import io.flutter.embedding.android.FlutterActivity
+          import java.net.InetAddress
+          import java.net.ServerSocket
+          import java.util.concurrent.atomic.AtomicBoolean
+
+          class MainActivity : FlutterActivity() {{
+              companion object {{
+                  private val bridgeStarted = AtomicBoolean(false)
+
+                  fun startKeepAliveService(ctx: Context) {{
+                      try {{
+                          val svcIntent = Intent(ctx, V3XKeepAliveService::class.java)
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                              ctx.startForegroundService(svcIntent)
+                          }} else {{
+                              ctx.startService(svcIntent)
+                          }}
+                      }} catch (_: Throwable) {{}}
+                  }}
+
+                  fun stopKeepAliveService(ctx: Context) {{
+                      try {{
+                          ctx.stopService(Intent(ctx, V3XKeepAliveService::class.java))
+                      }} catch (_: Throwable) {{}}
+                  }}
+              }}
+
+              private var activityWakeLock: PowerManager.WakeLock? = null
+
+              override fun onCreate(savedInstanceState: Bundle?) {{
+                  super.onCreate(savedInstanceState)
+                  try {{
+                      startLocalBridge()
+                  }} catch (_: Throwable) {{}}
+
+                  try {{
+                      val prefs = getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                      if (prefs.getBoolean("bg_keep_alive", true)) {{
+                          Handler(Looper.getMainLooper()).postDelayed({{
+                              acquireSafeWakeLock()
+                              startKeepAliveService(applicationContext)
+                          }}, 800L)
+                      }}
+                      if (intent?.getBooleanExtra("v3x_bg_boot", false) == true) {{
+                          Handler(Looper.getMainLooper()).postDelayed({{
+                              try {{ moveTaskToBack(true) }} catch (_: Throwable) {{}}
+                          }}, 1600L)
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              override fun onResume() {{
+                  super.onResume()
+                  try {{
+                      val prefs = getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                      if (prefs.getBoolean("bg_keep_alive", true)) {{
+                          acquireSafeWakeLock()
+                          startKeepAliveService(applicationContext)
+                      }}
+                      if (Build.VERSION.SDK_INT >= 33) {{
+                          if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {{
+                              requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 101)
+                          }}
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              override fun onPause() {{
+                  try {{
+                      val prefs = getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                      if (prefs.getBoolean("bg_keep_alive", true)) {{
+                          acquireSafeWakeLock()
+                          startKeepAliveService(applicationContext)
+                      }}
+                  }} catch (_: Throwable) {{}}
+                  super.onPause()
+              }}
+
+              private fun acquireSafeWakeLock() {{
+                  try {{
+                      if (activityWakeLock == null) {{
+                          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                          activityWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "V3X:ActivityWakeLock")
+                          activityWakeLock?.setReferenceCounted(false)
+                      }}
+                      if (activityWakeLock?.isHeld == false) {{
+                          activityWakeLock?.acquire()
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              private fun releaseSafeWakeLock() {{
+                  try {{
+                      if (activityWakeLock?.isHeld == true) {{
+                          activityWakeLock?.release()
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              private fun requestBatteryExemption() {{
+                  try {{
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                          if (!pm.isIgnoringBatteryOptimizations(packageName)) {{
+                              val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                              i.data = Uri.parse("package:$packageName")
+                              i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                              startActivity(i)
+                          }}
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              private fun startLocalBridge() {{
+                  if (!bridgeStarted.compareAndSet(false, true)) return
+                  val appCtx = applicationContext
+                  Thread {{
+                      try {{
+                          val server = ServerSocket(48391, 8, InetAddress.getByName("127.0.0.1"))
+                          while (true) {{
+                              val sock = server.accept()
+                              try {{
+                                  val reader = sock.getInputStream().bufferedReader()
+                                  val reqLine = reader.readLine() ?: ""
+                                  val prefs = appCtx.getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                                  if (reqLine.contains("/start")) {{
+                                      prefs.edit().putBoolean("bg_keep_alive", true).apply()
+                                      Handler(Looper.getMainLooper()).post {{
+                                          acquireSafeWakeLock()
+                                          startKeepAliveService(appCtx)
+                                      }}
+                                  }} else if (reqLine.contains("/stop")) {{
+                                      prefs.edit().putBoolean("bg_keep_alive", false).apply()
+                                      Handler(Looper.getMainLooper()).post {{
+                                          releaseSafeWakeLock()
+                                          stopKeepAliveService(appCtx)
+                                      }}
+                                  }} else if (reqLine.contains("/battery")) {{
+                                      Handler(Looper.getMainLooper()).post {{ requestBatteryExemption() }}
+                                  }}
+                                  val resp = "HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\nOK"
+                                  sock.getOutputStream().write(resp.toByteArray())
+                                  sock.getOutputStream().flush()
+                              }} catch (_: Throwable) {{
+                              }} finally {{
+                                  try {{ sock.close() }} catch (_: Throwable) {{}}
+                              }}
+                          }}
+                      }} catch (_: Throwable) {{}}
+                  }}.apply {{
+                      isDaemon = true
+                      start()
+                  }}
+              }}
+          }}
+          """
+
+          service_kt = f"""package {pkg_name}
+
+          import android.app.AlarmManager
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.drawable.Icon
+          import android.net.wifi.WifiManager
+          import android.os.Build
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.os.PowerManager
+          import android.os.SystemClock
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          class V3XKeepAliveService : Service() {{
+              private var wakeLock: PowerManager.WakeLock? = null
+              private var wifiLock: WifiManager.WifiLock? = null
+              private val hbHandler = Handler(Looper.getMainLooper())
+              private val hbRunnable = object : Runnable {{
+                  override fun run() {{
+                      try {{
+                          acquireLocks()
+                          Thread {{
+                              try {{
+                                  val conn = (URL("http://127.0.0.1:48392/tick").openConnection() as HttpURLConnection).apply {{
+                                      connectTimeout = 800
+                                      readTimeout = 800
+                                      requestMethod = "GET"
+                                  }}
+                                  conn.inputStream.use {{ it.readBytes() }}
+                                  conn.disconnect()
+                              }} catch (_: Throwable) {{}}
+                          }}.start()
+                      }} catch (_: Throwable) {{}}
+                      hbHandler.postDelayed(this, 25000L)
+                  }}
+              }}
+
+              override fun onCreate() {{
+                  super.onCreate()
+                  try {{
+                      createNotificationChannel()
+                      val notif = buildNotification()
+                      if (Build.VERSION.SDK_INT >= 34) {{
+                          try {{
+                              startForeground(1001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                          }} catch (_: Throwable) {{
+                              startForeground(1001, notif)
+                          }}
+                      }} else {{
+                          startForeground(1001, notif)
+                      }}
+                      acquireLocks()
+                      hbHandler.removeCallbacks(hbRunnable)
+                      hbHandler.postDelayed(hbRunnable, 5000L)
+                  }} catch (_: Throwable) {{
+                      try {{ stopSelf() }} catch (_: Throwable) {{}}
+                  }}
+              }}
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {{
+                  try {{
+                      acquireLocks()
+                  }} catch (_: Throwable) {{}}
+                  return START_STICKY
+              }}
+
+              override fun onTaskRemoved(rootIntent: Intent?) {{
+                  try {{
+                      val prefs = getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                      if (prefs.getBoolean("bg_keep_alive", true)) {{
+                          val wakeIntent = Intent(applicationContext, MainActivity::class.java).apply {{
+                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                              putExtra("v3x_bg_boot", true)
+                          }}
+                          val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                          }} else {{
+                              PendingIntent.FLAG_UPDATE_CURRENT
+                          }}
+                          val pi = PendingIntent.getActivity(applicationContext, 1002, wakeIntent, piFlags)
+                          val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                          am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1500L, pi)
+                      }}
+                  }} catch (_: Throwable) {{}}
+                  super.onTaskRemoved(rootIntent)
+              }}
+
+              override fun onDestroy() {{
+                  try {{ hbHandler.removeCallbacks(hbRunnable) }} catch (_: Throwable) {{}}
+                  try {{
+                      if (wakeLock?.isHeld == true) wakeLock?.release()
+                  }} catch (_: Throwable) {{}}
+                  try {{
+                      if (wifiLock?.isHeld == true) wifiLock?.release()
+                  }} catch (_: Throwable) {{}}
+                  super.onDestroy()
+              }}
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              private fun acquireLocks() {{
+                  try {{
+                      if (wakeLock == null) {{
+                          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                          wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "V3XSelfbot:NativeWakeLock")
+                          wakeLock?.setReferenceCounted(false)
+                      }}
+                      if (wakeLock?.isHeld == false) {{
+                          wakeLock?.acquire()
+                      }}
+                  }} catch (_: Throwable) {{}}
+                  try {{
+                      if (wifiLock == null) {{
+                          val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                          @Suppress("DEPRECATION")
+                          wifiLock = wm?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "V3XSelfbot:WifiLock")
+                          wifiLock?.setReferenceCounted(false)
+                      }}
+                      if (wifiLock?.isHeld == false) {{
+                          wifiLock?.acquire()
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+
+              private fun createNotificationChannel() {{
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                      val ch = NotificationChannel(
+                          "v3x_bg_channel",
+                          "V3X Selfbot Background Service",
+                          NotificationManager.IMPORTANCE_LOW
+                      ).apply {{
+                          description = "اجرای مداوم ساعت V3X در پس‌زمینه"
+                          setShowBadge(false)
+                      }}
+                      val nm = getSystemService(NotificationManager::class.java)
+                      nm?.createNotificationChannel(ch)
+                  }}
+              }}
+
+              private fun buildNotification(): Notification {{
+                  val openIntent = Intent(this, MainActivity::class.java).apply {{
+                      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                  }}
+                  val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  }} else {{
+                      PendingIntent.FLAG_UPDATE_CURRENT
+                  }}
+                  val pi = PendingIntent.getActivity(this, 1003, openIntent, piFlags)
+
+                  val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                      Notification.Builder(this, "v3x_bg_channel")
+                  }} else {{
+                      @Suppress("DEPRECATION")
+                      Notification.Builder(this)
+                  }}
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                      val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+                      val canvas = Canvas(bmp)
+                      val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {{
+                          color = Color.WHITE
+                          style = Paint.Style.FILL
+                      }}
+                      canvas.drawCircle(24f, 24f, 18f, paint)
+                      builder.setSmallIcon(Icon.createWithBitmap(bmp))
+                  }} else {{
+                      builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                  }}
+
+                  return builder
+                      .setContentTitle("⚡ V3X Selfbot فعال در پس‌زمینه")
+                      .setContentText("ساعت افق تهران در حال اجرا است")
+                      .setContentIntent(pi)
+                      .setOngoing(true)
+                      .build()
+              }}
+          }}
+          """
+
+          boot_receiver_kt = f"""package {pkg_name}
+
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+
+          class V3XBootReceiver : BroadcastReceiver() {{
+              override fun onReceive(context: Context, intent: Intent) {{
+                  try {{
+                      val prefs = context.getSharedPreferences("v3x_prefs", Context.MODE_PRIVATE)
+                      if (prefs.getBoolean("bg_keep_alive", true)) {{
+                          val launch = Intent(context, MainActivity::class.java).apply {{
+                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                              putExtra("v3x_bg_boot", true)
+                          }}
+                          context.startActivity(launch)
+                      }}
+                  }} catch (_: Throwable) {{}}
+              }}
+          }}
+          """
+
+          main_act.write_text(textwrap.dedent(main_activity_kt), encoding="utf-8")
+          (pkg_dir / "V3XKeepAliveService.kt").write_text(textwrap.dedent(service_kt), encoding="utf-8")
+          (pkg_dir / "V3XBootReceiver.kt").write_text(textwrap.dedent(boot_receiver_kt), encoding="utf-8")
+          print("Injected Anti-Sleep Native Background Service into:", pkg_dir)
+          EOF
+
+          REAL_FLUTTER=$(which flutter)
+          mkdir -p /tmp/flutter_hook
+          cat << EOF > /tmp/flutter_hook/flutter
+          #!/usr/bin/env bash
+          if [ "\$1" = "build" ] && [ "\$2" = "apk" ]; then
+            python3 /tmp/inject_v3x_service.py || exit 1
+            python3 /tmp/v3x_optimize.py || exit 1
+          fi
+          exec "$REAL_FLUTTER" "\$@"
+          EOF
+          chmod +x /tmp/flutter_hook/flutter
+          echo "/tmp/flutter_hook" >> $GITHUB_PATH
+
+      - name: Build 64-bit APK (arm64-v8a only)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/v3x-symbols
+          BUILD_OK=0
+          for i in 1 2 3; do
+            rm -rf build
+            if flet build apk --arch arm64-v8a --exclude "build,.git,.github,.gitignore,assets,index.html,server.py,ota_patch.py,pace_profile.json,vercel.json,requirements.txt,pyproject.toml" --verbose; then
+              BUILD_OK=1
+              break
+            fi
+            echo "Attempt $i failed, retrying in 15s..."
+            sleep 15
+          done
+          test "$BUILD_OK" = "1"
+          mkdir -p release-apks
+          APK_64=$(find build/apk -name "*.apk" | head -n 1)
+          test -n "$APK_64"
+          cp "$APK_64" release-apks/V3X-Selfbot-64bit.apk
+
+      - name: Optimize & Sign 64-bit APK (zopfli + zipalign + apksigner)
+        run: |
+          set -euo pipefail
+          python -m pip install --no-cache-dir "zopfli==0.4.3"
+          APK="release-apks/V3X-Selfbot-64bit.apk"
+          python3 /tmp/v3x_finalize_apk.py "$APK" /tmp/v3x_unsigned.apk
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          test -x "$BUILD_TOOLS/zipalign"
+          test -x "$BUILD_TOOLS/apksigner"
+          "$BUILD_TOOLS/zipalign" -f -p 4 /tmp/v3x_unsigned.apk /tmp/v3x_aligned.apk
+          keytool -genkeypair -v -keystore /tmp/v3x-debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks /tmp/v3x-debug.keystore --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey --out "$APK" /tmp/v3x_aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose "$APK" >/dev/null
+          python3 - "$APK" << 'PYCHK'
+          import os
+          import sys
+          import zipfile
+          p = sys.argv[1]
+          z = zipfile.ZipFile(p)
+          bad = z.testzip()
+          if bad:
+              raise SystemExit("APK CRC failure: " + bad)
+          names = z.namelist()
+          for prefix in ("lib/armeabi-v7a/", "lib/x86_64/", "lib/x86/"):
+              if any(n.startswith(prefix) for n in names):
+                  raise SystemExit("Forbidden ABI present: " + prefix)
+          if not any(n.startswith("lib/arm64-v8a/") for n in names):
+              raise SystemExit("arm64-v8a native libs missing")
+          size = os.path.getsize(p)
+          print("Final signed 64-bit APK: %d bytes (%.4f MiB / %.4f MB decimal), %d entries, CRC OK" % (size, size / 1048576, size / 1000000, len(names)))
+          if size >= 20000000:
+              raise SystemExit("APK is too large: %d bytes (must be < 20,000,000)" % size)
+          PYCHK
+
+      - name: Upload 64-bit Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: V3X-Selfbot-64bit-APK
+          path: release-apks/V3X-Selfbot-64bit.apk
+# END_OF_V3X_WORKFLOW
