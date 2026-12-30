@@ -8,7 +8,7 @@ for _cls, _attrs in (
     ("BorderRadius", {"all": lambda v: ft.BorderRadius(top_left=v, top_right=v, bottom_left=v, bottom_right=v)}),
 ):
     _obj = getattr(ft, _cls, None)
-    if _ob
+    if _obj:
         for _k, _fn in _attrs.items():
             if not hasattr(_obj, _k):
                 setattr(_obj, _k, staticmethod(_fn))
