@@ -3457,11 +3457,20 @@ async def main(page: ft.Page):
         try:
             page.controls.clear()
             page.add(ft.Container(
-                bgcolor=BG_CARD, padding=20, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE),
-                content=ft.Column(spacing=10, controls=[
-                    ft.Text(plat_title, size=18, weight=ft.FontWeight.BOLD, color=RED_NEON),
-                    ft.Text("⏳ در حال اتصال به سرور...", size=13, color="#F59E0B"),
-                ]),
+                expand=True,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Container(
+                    bgcolor=BG_CARD, padding=24, border_radius=ft.BorderRadius.all(14), border=ft.Border.all(1.2, BORDER_ACTIVE),
+                    content=ft.Column(
+                        spacing=10,
+                        tight=True,
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Text(plat_title, size=18, weight=ft.FontWeight.BOLD, color=RED_NEON, text_align=ft.TextAlign.CENTER),
+                            ft.Text("⏳ در حال اتصال به سرور...", size=13, color="#F59E0B", text_align=ft.TextAlign.CENTER),
+                        ],
+                    ),
+                ),
             ))
             page.update()
         except Exception:
