@@ -408,7 +408,7 @@ jobs:
               "stdlib/asyncio/proactor_events.pyc", "stdlib/asyncio/windows_events.pyc",
               "stdlib/asyncio/windows_utils.pyc",
           }
-          DROP_STDLIB_PREFIXES = ("stdlib/zipfile/", "stdlib/importlib/metadata/")
+          DROP_STDLIB_PREFIXES = ()
 
 
           def is_dropped(name):
@@ -596,9 +596,7 @@ jobs:
               "aiohttp/web_server.py", "aiohttp/web_urldispatcher.py",
               "aiohttp/web_ws.py",
           )
-          SITE_DROP_SO_PREFIXES = (
-              "aiohttp/_http_parser", "aiohttp/_http_writer", "yarl/_quoting_c",
-          )
+          SITE_DROP_SO_PREFIXES = ()
           STUB_ICONS = """class _V3XIconsMeta(type):
               def __getattr__(cls, item):
                   if item.startswith('_'):
