@@ -2117,7 +2117,7 @@ _V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
 def _v3x_edit_msg_parse_number(raw, fallback):
     try:
         s = str(raw).translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
-        s = s.strip().replace(",", ".").replace("٫", ".")
+        s = s.strip().replace(",", ".").replace("٫", ".").replace("/", ".")
         s = re.sub(r"[^0-9.\-]", "", s)
         return float(s) if s not in ("", "-", ".", "-.") else float(fallback)
     except Exception:
@@ -2532,25 +2532,22 @@ async def main(page: ft.Page):
         target = st["entity_cache"].get(str(chat_id), chat_id)
         makers = []
         if entities:
-            makers.append((lambda t=target: fn(t, msg_id, text, formatting_entities=entities), target is not chat_id))
+            makers.append((lambda t=target: fn(t, msg_id, text, formatting_entities=entities), True))
         makers.append((lambda t=target: fn(t, msg_id, text), target is not chat_id))
         if target is not chat_id:
             if entities:
-                makers.append((lambda: fn(chat_id, msg_id, text, formatting_entities=entities), False))
+                makers.append((lambda: fn(chat_id, msg_id, text, formatting_entities=entities), True))
             makers.append((lambda: fn(chat_id, msg_id, text), False))
         last_err = None
-        for make, is_cached in makers:
+        for make, can_fallback in makers:
             try:
                 r = make()
                 if inspect.isawaitable(r):
                     await r
                 return True
-            except TypeError as ex:
-                last_err = ex
-                continue
             except Exception as ex:
                 last_err = ex
-                if is_cached:
+                if can_fallback:
                     continue
                 raise
         if last_err is not None:
@@ -2714,8 +2711,12 @@ async def main(page: ft.Page):
                 if len(variant) > 4000:
                     break
                 # ادیت‌های میانی فقط جمله هستند و متن اصلی را ندارند؛ بدون entities متن اصلی
-                await _edit_msg_call(cli, chat_id, msg_id, variant, None)
-                done_intermediate = True
+                try:
+                    await _edit_msg_call(cli, chat_id, msg_id, variant, None)
+                    done_intermediate = True
+                except Exception:
+                    await _edit_msg_call(cli, chat_id, msg_id, variant, None)
+                    done_intermediate = True
         except Exception as ex:
             log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
         finally:
