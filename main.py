@@ -18,7 +18,7 @@ for _cls, _attrs in (
                 if hasattr(_obj, _k):
                     setattr(_low, _k, getattr(_obj, _k))
 
-APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.5", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
+APP_VERSION, WEBSITE_URL, LICENSE_URL, CREATOR_ID = "9.6.6", "https://v3xsys.pages.dev/", "https://selfbot-license.krymyhady314.workers.dev", "@V3XSYS"
 ADMIN_LOCK_PIN = "Hadi2026"
 
 BG_GALAXY, BG_CARD, BG_INPUT = "#030306", "#0A0A12", "#12121D"
@@ -2108,7 +2108,13 @@ _V3X_EDIT_MSG_LINES = (
 )
 _V3X_EDIT_START_DELAY = 0.01
 _V3X_HEART_START_DELAY = 0.01
-_V3X_HEART_INTERVAL = 0.15
+# سرعت قلب رنگی: هر تغییر رنگ ۰٫۴۵ ثانیه و حداقل فاصله بین هر ادیت ۰٫۳۵ ثانیه
+# (۰٫۱۵ ثانیه باعث FloodWait می‌شد؛ این سرعت هم سریع است و هم با دروازه مشترک و
+# کندشدن خودکار در صورت اعلام محدودیت سرور، از قفل‌شدن قابلیت‌ها جلوگیری می‌کند)
+_V3X_HEART_INTERVAL = 0.45
+_V3X_HEART_MIN_GAP = 0.35
+_V3X_HEART_MAX_INTERVAL = 8.0
+_V3X_EDIT_MIN_GAP = 0.22
 _V3X_ENEMY_DEFAULTS = {"enabled": False, "reply_messages": [], "enemies": {}}
 _V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
 
@@ -2274,6 +2280,22 @@ def _v3x_extract_sent_id(res, rand_id=None):
 def _v3x_special_normalize(text):
     s = re.sub(r"\s+", " ", str(text or "").strip().lower())
     return s.strip(" .!؟?،,؛;:")
+
+
+def _v3x_obj_timestamp(obj):
+    """زمان پیام به صورت ثانیه epoch؛ اگر در دسترس نبود None."""
+    try:
+        d = obj.get("date") if isinstance(obj, dict) else getattr(obj, "date", None)
+        if d is None:
+            return None
+        if isinstance(d, (int, float)):
+            v = float(d)
+            return v / 1000.0 if v > 1e11 else v
+        if hasattr(d, "timestamp"):
+            return float(d.timestamp())
+    except Exception:
+        pass
+    return None
 
 def _v3x_enemy_sanitize(cfg):
     cfg = cfg if isinstance(cfg, dict) else {}
@@ -2467,6 +2489,112 @@ async def main(page: ft.Page):
     def _heart_active():
         return bool(edit_msg_cfg.get("heart_enabled")) and st.get("plan") == "ultra"
 
+    # === V3X_SPECIAL_RATE_CONTROL_BEGIN ===
+    # یک پنجره FloodWait مشترک برای همه قابلیت‌های ویژه: وقتی سرور می‌گوید چند ثانیه صبر کن،
+    # همه (قلب، انمی، آفلاین، ادیت) تا پایان همان زمان هیچ درخواستی نمی‌فرستند تا جریمه تمدید نشود.
+    _edit_api_lock = asyncio.Lock()
+    _edit_api_last = {"t": 0.0}
+    _special_send_lock = asyncio.Lock()
+    _special_send_last = {"t": 0.0}
+
+    def _sp_flood_until():
+        try:
+            return float(st.get("_sp_flood_until", 0.0) or 0.0)
+        except Exception:
+            return 0.0
+
+    def _sp_flood_left():
+        return max(0.0, _sp_flood_until() - time.monotonic())
+
+    def _sp_set_flood(seconds):
+        try:
+            s = float(seconds or 0.0)
+        except Exception:
+            s = 0.0
+        if s <= 0:
+            return
+        until = time.monotonic() + s + 0.15
+        if until > _sp_flood_until():
+            st["_sp_flood_until"] = until
+
+    async def _sp_wait_flood(alive=None):
+        while True:
+            if alive is not None and not alive():
+                return False
+            left = _sp_flood_left()
+            if left <= 0.02:
+                return True
+            await asyncio.sleep(min(left + 0.05, 30.0))
+
+    def _sp_heart_interval():
+        try:
+            v = float(st.get("_sp_heart_interval", _V3X_HEART_INTERVAL))
+        except Exception:
+            v = _V3X_HEART_INTERVAL
+        return max(_V3X_HEART_INTERVAL, min(_V3X_HEART_MAX_INTERVAL, v))
+
+    def _sp_bump_heart_interval():
+        cur = _sp_heart_interval()
+        st["_sp_heart_interval"] = min(_V3X_HEART_MAX_INTERVAL, max(_V3X_HEART_INTERVAL, cur * 1.5))
+
+    def _sp_mark_auto_sent(chat_id, text):
+        """پیام‌های پاسخ خودکار (انمی/آفلاین) نباید قلب رنگی یا ادیت بخورند."""
+        try:
+            auto = st.get("_sp_auto_sent")
+            if not isinstance(auto, dict):
+                auto = {}
+                st["_sp_auto_sent"] = auto
+            now = time.monotonic()
+            for k in [k for k, e in auto.items() if not isinstance(e, (int, float)) or e <= now]:
+                auto.pop(k, None)
+            auto[(str(chat_id), str(text or "").strip())] = now + 25.0
+            if len(auto) > 200:
+                for k in list(auto.keys())[:len(auto) - 200]:
+                    auto.pop(k, None)
+        except Exception:
+            pass
+
+    def _sp_consume_auto_sent(chat_id, text):
+        try:
+            auto = st.get("_sp_auto_sent")
+            if not isinstance(auto, dict):
+                return False
+            now = time.monotonic()
+            for k in [k for k, e in auto.items() if not isinstance(e, (int, float)) or e <= now]:
+                auto.pop(k, None)
+            key = (str(chat_id), str(text or "").strip())
+            exp = auto.get(key)
+            if exp is not None and exp > now:
+                auto.pop(key, None)
+                return True
+        except Exception:
+            pass
+        return False
+
+    async def _gated_edit_call(cli, chat_id, msg_id, text, entities=None, gap=None, alive=None):
+        """همه ادیت‌ها (قلب/ادیت عادی/برگرداندن متن) از یک دروازه رد می‌شوند تا
+        درخواست‌ها روی هم انباشته نشوند و FloodWait رخ ندهد."""
+        if gap is None:
+            gap = _V3X_EDIT_MIN_GAP
+        async with _edit_api_lock:
+            if not await _sp_wait_flood(alive):
+                return False
+            if alive is not None and not alive():
+                return False
+            wait_g = (_edit_api_last["t"] + float(gap or 0.0)) - time.monotonic()
+            if wait_g > 0:
+                await asyncio.sleep(wait_g)
+            if not await _sp_wait_flood(alive):
+                return False
+            if alive is not None and not alive():
+                return False
+            try:
+                await _edit_msg_call(cli, chat_id, msg_id, text, entities)
+                return True
+            finally:
+                _edit_api_last["t"] = time.monotonic()
+    # === V3X_SPECIAL_RATE_CONTROL_END ===
+
     async def _edit_msg_call(cli, chat_id, msg_id, text, entities=None):
         fn = getattr(cli, "edit_message", None)
         if not callable(fn):
@@ -2490,36 +2618,60 @@ async def main(page: ft.Page):
         return False
 
     async def _special_send_reply(cli, chat_id, msg_id, text):
-        # حداکثر سرعت: فوراً ارسال می‌شود؛ فقط اگر FloodWait/خطای موقت پیش بیاید
-        # به اندازه اعلام‌شده صبر و دوباره تلاش می‌کند تا پاسخ از دست نرود.
+        # فوری و بدون صف طولانی: اگر سرور FloodWait اعلام کند، به اندازه اعلام‌شده
+        # (و نه کوتاه‌تر) صبر می‌شود تا محدودیت تمدید نشود؛ همه قابلیت‌ها هم‌زمان منتظر می‌مانند.
         last_ex = None
-        for attempt in range(6):
-            try:
-                try:
-                    r = cli.send_message(chat_id, text, reply_to=msg_id)
-                except TypeError:
-                    r = cli.send_message(chat_id, text)
-                if inspect.isawaitable(r):
-                    await asyncio.wait_for(r, timeout=10.0)
-                return True
-            except asyncio.CancelledError:
-                raise
-            except Exception as ex:
-                last_ex = ex
-                kind = _v3x_classify_send_error(ex)
-                if kind not in ("flood", "transport429", "conn", "timeout", "not_sent", "server"):
-                    raise
-                if attempt >= 5:
+        for attempt in range(10):
+            if not await _sp_wait_flood():
+                break
+            async with _special_send_lock:
+                if not await _sp_wait_flood():
                     break
-                wait_s = _v3x_extract_flood_seconds(ex) if kind in ("flood", "transport429") else None
-                if wait_s is None:
-                    wait_s = 0.15 if attempt < 2 else 0.4
-                if kind == "conn":
+                wait_g = (_special_send_last["t"] + 0.15) - time.monotonic()
+                if wait_g > 0:
+                    await asyncio.sleep(wait_g)
+                try:
+                    if _v3x_conn_phase(cli) != "ok":
+                        await asyncio.wait_for(ensure_online(cli, False), timeout=8.0)
+                except Exception:
+                    pass
+                _sp_mark_auto_sent(chat_id, text)
+                try:
                     try:
-                        await ensure_online(cli, False)
-                    except Exception:
-                        pass
-                await asyncio.sleep(min(120.0, max(0.05, wait_s)))
+                        r = cli.send_message(chat_id, text, reply_to=msg_id)
+                    except TypeError:
+                        r = cli.send_message(chat_id, text)
+                    if inspect.isawaitable(r):
+                        await asyncio.wait_for(r, timeout=10.0)
+                    _special_send_last["t"] = time.monotonic()
+                    return True
+                except asyncio.CancelledError:
+                    _special_send_last["t"] = time.monotonic()
+                    raise
+                except Exception as ex:
+                    _special_send_last["t"] = time.monotonic()
+                    last_ex = ex
+                    kind = _v3x_classify_send_error(ex)
+                    if kind in ("flood", "transport429"):
+                        wait_s = _v3x_extract_flood_seconds(ex)
+                        if wait_s is None:
+                            wait_s = 3.0 if kind == "flood" else 0.8
+                        if kind == "transport429":
+                            wait_s = min(wait_s, 5.0)
+                        _sp_set_flood(wait_s)
+                        if attempt >= 9:
+                            break
+                        continue
+                    if kind not in ("conn", "timeout", "not_sent", "server"):
+                        raise
+                    if attempt >= 9:
+                        break
+                    if kind in ("conn", "not_sent"):
+                        try:
+                            await ensure_online(cli, False)
+                        except Exception:
+                            pass
+                    await asyncio.sleep(0.15 if attempt < 2 else 0.5)
         if last_ex is not None:
             raise last_ex
         return True
@@ -2558,15 +2710,15 @@ async def main(page: ft.Page):
     async def _edit_msg_run(cli, chat_id, msg_id, original, entities=None, heart=False, heart_token=None):
         cfg = _v3x_edit_msg_sanitize(edit_msg_cfg)
         if heart:
-            # قلب رنگی دائمی (در پی‌وی و گپ) می‌چرخد و فقط با خاموش کردن تیک متوقف می‌شود
+            # قلب رنگی دائمی (در پی‌وی و گپ) با سرعت کنترل‌شده می‌چرخد و فقط با خاموش کردن تیک متوقف می‌شود
             base = re.sub(r"[\s❤️🧡💛💚💙💜🖤🤍🤎💖💗💓\ufe0f]+$", "", original).rstrip()
             final_text = f"{base} ❤️" if base else "❤️"
             def _heart_variant(idx):
                 return f"{base} {_V3X_HEARTS[idx % len(_V3X_HEARTS)]}" if base else _V3X_HEARTS[idx % len(_V3X_HEARTS)]
             def _heart_still_on():
                 return _heart_active() and st.get("client") is cli
-            idx, done, errors = 0, False, 0
-            delay = _V3X_HEART_INTERVAL
+            idx, done, errors, ok_streak = 0, False, 0, 0
+            delay = _sp_heart_interval()
             if st.get("heart_started_note") != id(cli):
                 st["heart_started_note"] = id(cli)
                 log("❤️ قلب رنگی شروع شد؛ تا تیکش را خاموش نکنی ادامه دارد", "#10B981")
@@ -2577,46 +2729,76 @@ async def main(page: ft.Page):
                     if not _heart_still_on():
                         break
                     try:
-                        await _edit_msg_call(cli, chat_id, msg_id, _heart_variant(idx), None)
+                        ok_edit = await _gated_edit_call(
+                            cli, chat_id, msg_id, _heart_variant(idx), None,
+                            gap=_V3X_HEART_MIN_GAP, alive=_heart_still_on,
+                        )
+                        if not ok_edit:
+                            break
                         idx += 1
                         done = True
                         errors = 0
-                        delay = max(_V3X_HEART_INTERVAL, delay * 0.85)
+                        ok_streak += 1
+                        if ok_streak >= 25:
+                            ok_streak = 0
+                            st["_sp_heart_interval"] = max(_V3X_HEART_INTERVAL, _sp_heart_interval() * 0.9)
+                        delay = _sp_heart_interval()
                     except asyncio.CancelledError:
                         raise
                     except Exception as ex:
                         errors += 1
-                        wait_s = 0.0
                         try:
-                            wait_s = float(getattr(ex, "seconds", 0) or 0)
+                            kind = _v3x_classify_send_error(ex)
                         except Exception:
-                            wait_s = 0.0
-                        delay = min(2.0, max(_V3X_HEART_INTERVAL, delay) * 1.6)
-                        if errors <= 2:
-                            log(f"❤️ خطای قلب رنگی، ادامه می‌دهد: {ex}", RED_NEON)
-                        await asyncio.sleep(min(60.0, max(delay, wait_s)))
+                            kind = "other"
+                        if kind in ("flood", "transport429"):
+                            wait_s = _v3x_extract_flood_seconds(ex)
+                            if wait_s is None:
+                                wait_s = 3.0 if kind == "flood" else 0.8
+                            if kind == "transport429":
+                                wait_s = min(wait_s, 5.0)
+                            else:
+                                _sp_bump_heart_interval()
+                            _sp_set_flood(wait_s)
+                            delay = _sp_heart_interval()
+                            now_lg = time.monotonic()
+                            if errors <= 2 or now_lg - float(st.get("_sp_heart_flood_log", 0.0)) > 30.0:
+                                st["_sp_heart_flood_log"] = now_lg
+                                log(f"❤️ محدودیت سرور ({int(wait_s)} ثانیه)؛ قلب رنگی آرام‌تر ادامه می‌دهد", "#F59E0B")
+                        else:
+                            delay = min(_V3X_HEART_MAX_INTERVAL, max(delay, _V3X_HEART_INTERVAL) * 1.35)
+                            if errors <= 2:
+                                log(f"❤️ خطای قلب رنگی، ادامه می‌دهد: {ex}", RED_NEON)
+                            await asyncio.sleep(min(delay, 3.0))
             finally:
                 if done:
                     try:
-                        await _edit_msg_call(cli, chat_id, msg_id, final_text, None)
+                        await _gated_edit_call(cli, chat_id, msg_id, final_text, None, gap=_V3X_HEART_MIN_GAP, alive=None)
                     except Exception:
                         pass
             return
         total, interval = cfg["edit_count"], cfg["edit_interval_sec"]
         done_intermediate = False
+        def _edit_alive():
+            return _edit_msg_active() and st.get("client") is cli
         try:
             for idx in range(max(1, total - 1)):
-                if not _edit_msg_active() or st.get("client") is not cli:
+                if not _edit_alive():
                     break
                 # اولین ادیت ۰٫۰۱ ثانیه بعد از ارسال پیام؛ ادیت‌های بعدی با فاصله تنظیم‌شده
                 await asyncio.sleep(_V3X_EDIT_START_DELAY if idx == 0 else interval)
-                if not _edit_msg_active() or st.get("client") is not cli:
+                if not _edit_alive():
                     break
                 variant = _v3x_edit_msg_variant(original, idx)
                 if len(variant) > 4000:
                     break
                 # ادیت‌های میانی فقط جمله هستند و متن اصلی را ندارند؛ بدون entities متن اصلی
-                await _edit_msg_call(cli, chat_id, msg_id, variant, None)
+                ok_edit = await _gated_edit_call(
+                    cli, chat_id, msg_id, variant, None,
+                    gap=min(interval, 0.35), alive=_edit_alive,
+                )
+                if not ok_edit:
+                    break
                 done_intermediate = True
         except Exception as ex:
             log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
@@ -2625,7 +2807,7 @@ async def main(page: ft.Page):
             if done_intermediate:
                 try:
                     await asyncio.sleep(interval)
-                    await _edit_msg_call(cli, chat_id, msg_id, original, entities)
+                    await _gated_edit_call(cli, chat_id, msg_id, original, entities, gap=0.0, alive=None)
                     st["edit_msg_done"] = int(st.get("edit_msg_done", 0)) + 1
                     log("✏️ ادیت پیام انجام شد و متن اصلی برگشت ✅", "#10B981")
                 except Exception as ex:
@@ -2735,7 +2917,7 @@ async def main(page: ft.Page):
         return True
 
     def _special_schedule_outgoing(cli, chat_id, msg_id, text, entities=None, reply_to_id=None,
-                                   is_private=False, is_group=False, is_channel=False):
+                                   is_private=False, is_group=False, is_channel=False, msg_ts=None):
         """پیام ارسالی خود کاربر (از داخل برنامه یا دستگاه دیگر): آماده‌باش فوری."""
         try:
             if cli is None or st.get("client") is not cli or st.get("plan") != "ultra":
@@ -2743,6 +2925,19 @@ async def main(page: ft.Page):
             if not _special_any_active() or msg_id is None or chat_id is None:
                 return False
             text = text if isinstance(text, str) else ""
+            # پیامی که خود برنامه به عنوان جواب انمی/آفلاین فرستاده، نباید قلب/ادیت بخورد
+            if _sp_consume_auto_sent(chat_id, text):
+                _special_seen_mark("out", chat_id, msg_id)
+                return False
+            # آپدیت‌های خیلی قدیمی (مثلاً بازپخش پیام‌های چند ساعت قبل پس از اتصال مجدد)
+            # نباید گروهی از قلب‌های رنگی هم‌زمان را روشن کنند و سرور را قفل کنند
+            if msg_ts is not None:
+                try:
+                    age = time.time() - float(msg_ts)
+                    if age > 90.0:
+                        return False
+                except Exception:
+                    pass
             norm = _v3x_special_normalize(text)
             if enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی"):
                 if not _special_seen_mark("out", chat_id, msg_id):
@@ -2885,7 +3080,8 @@ async def main(page: ft.Page):
                     if getattr(msg, "reply_markup", None) is not None:
                         return
                     _special_schedule_outgoing(cli, chat_id, msg_id, text, getattr(msg, "entities", None),
-                                               _reply_to_id(msg), is_private, is_group, is_channel)
+                                               _reply_to_id(msg), is_private, is_group, is_channel,
+                                               msg_ts=_v3x_obj_timestamp(msg) or _v3x_obj_timestamp(event))
                     return
                 sender_id = getattr(event, "sender_id", None) or getattr(msg, "sender_id", None)
                 _special_handle_incoming(cli, chat_id, msg_id, sender_id, text, is_channel, is_group, is_private, event, msg)
@@ -2919,7 +3115,8 @@ async def main(page: ft.Page):
                     if getattr(msg, "reply_markup", None) is not None:
                         return
                     _special_schedule_outgoing(cli, chat_id, mid, text, getattr(msg, "entities", None),
-                                               _reply_to_id(msg), is_private, is_group, is_channel)
+                                               _reply_to_id(msg), is_private, is_group, is_channel,
+                                               msg_ts=_v3x_obj_timestamp(msg))
                 else:
                     sender_id = _v3x_mark_peer_id(getattr(msg, "from_id", None))
                     if sender_id is None and is_private:
@@ -2935,7 +3132,8 @@ async def main(page: ft.Page):
                     if getattr(update, "fwd_from", None) is not None or getattr(update, "via_bot_id", None):
                         return
                     _special_schedule_outgoing(cli, uid, mid, text, getattr(update, "entities", None),
-                                               _reply_to_id(update), True, False, False)
+                                               _reply_to_id(update), True, False, False,
+                                               msg_ts=_v3x_obj_timestamp(update))
                 else:
                     _special_handle_incoming(cli, uid, mid, uid, text, False, False, True, None, update)
             elif nm == "UpdateShortChatMessage":
@@ -2949,7 +3147,8 @@ async def main(page: ft.Page):
                     if getattr(update, "fwd_from", None) is not None or getattr(update, "via_bot_id", None):
                         return
                     _special_schedule_outgoing(cli, chat_id, mid, text, getattr(update, "entities", None),
-                                               _reply_to_id(update), False, True, False)
+                                               _reply_to_id(update), False, True, False,
+                                               msg_ts=_v3x_obj_timestamp(update))
                 else:
                     _special_handle_incoming(cli, chat_id, mid, getattr(update, "from_id", None), text, False, True, False, None, update)
         except Exception:
@@ -6622,7 +6821,7 @@ async def main(page: ft.Page):
                 edit_status,
                 _title("❤️ قلب رنگی"),
                 heart_card,
-                _explain("توضیح: در پی‌وی و گپ کار می‌کند؛ وقتی روشن باشد، هر پیامی که می‌فرستی بلافاصله (۰٫۰۱ ثانیه بعد) یک قلب ساده می‌گیرد و رنگ قلب با سرعت زیاد و یکدست مثل RGB دائمی می‌چرخد و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. اگر سرور خطای فلو‌ویت بدهد خودکار کمی صبر می‌کند و ادامه می‌دهد. روی همه پیام‌های تو هم‌زمان می‌چرخد و هیچ سقفی ندارد."),
+                _explain("توضیح: در پی‌وی و گپ کار می‌کند؛ وقتی روشن باشد، هر پیامی که می‌فرستی بلافاصله (۰٫۰۱ ثانیه بعد) یک قلب ساده می‌گیرد و رنگ قلب مثل RGB دائمی هر حدود ۰٫۴۵ ثانیه یک رنگ عوض می‌کند و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. اگر سرور محدودیت (FloodWait) بدهد، به اندازه اعلام‌شده سرور صبر می‌کند، خودکار آرام‌تر ادامه می‌دهد و بقیه قابلیت‌ها (انمی و آفلاین) هم پشت آن قفل نمی‌شوند. روی همه پیام‌های تو هم‌زمان می‌چرخد."),
                 _title("⚔️ انمی"),
                 enemy_card,
                 _explain("توضیح: در گپ روی پیام طرف ریپلای کن و بنویس «افزودن انمی»؛ برنامه روی پیام خودت ریپلای می‌زند، می‌نویسد انمی مشخص شد و آیدی طرف را نشان می‌دهد. در پی‌وی بدون ریپلای هم می‌توانی بنویسی. برای حذف، روی پیام طرف ریپلای کن و بنویس «حذف انمی» تا برنامه بگوید انمی حذف شد و آیدی را نشان دهد. بعد از آن هر پیامی که انمی در گپ یا پی‌وی بدهد، برنامه روی پیامش ریپلای می‌زند و یکی از پیام‌های ذخیره‌شده زیر را می‌گوید. به تک‌تک پیام‌هایش جواب داده می‌شود، حتی اگر تندتند پیام بدهد؛ هیچ سقفی ندارد."),
