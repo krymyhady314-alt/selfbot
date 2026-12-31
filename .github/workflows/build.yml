@@ -1530,7 +1530,7 @@ jobs:
                               }} catch (_: Throwable) {{}}
                           }}.start()
                       }} catch (_: Throwable) {{}}
-                      hbHandler.postDelayed(this, 10000L)
+                      hbHandler.postDelayed(this, 1500L)
                   }}
               }}
 
