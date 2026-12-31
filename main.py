@@ -2108,8 +2108,8 @@ _V3X_EDIT_MSG_LINES = (
 )
 _V3X_EDIT_START_DELAY = 0.0
 _V3X_HEART_START_DELAY = 0.0
-# سرعت قلب رنگی: شروع فوری (۰ ثانیه) و چرخش نرم بدون صف و بدون انتظار FloodWait
-_V3X_HEART_INTERVAL = 0.45
+# سرعت قلب رنگی: شروع فوری (۰ ثانیه) و چرخش سریع و روان (۰٫۲ ثانیه) بدون صف و انتظار FloodWait
+_V3X_HEART_INTERVAL = 0.2
 _V3X_ENEMY_DEFAULTS = {"enabled": False, "reply_messages": [], "enemies": {}}
 _V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
 
@@ -2541,7 +2541,7 @@ async def main(page: ft.Page):
             try:
                 r = make()
                 if inspect.isawaitable(r):
-                    await asyncio.wait_for(r, timeout=10.0)
+                    await asyncio.wait_for(r, timeout=5.0)
                 return True
             except TypeError as ex:
                 last_err = ex
@@ -2555,7 +2555,7 @@ async def main(page: ft.Page):
         # اگر اتصال لحظه‌ای ناسالم باشد سریع بازیابی می‌شود.
         if _v3x_conn_phase(cli) != "ok":
             try:
-                await asyncio.wait_for(ensure_online(cli, False), timeout=3.0)
+                await asyncio.wait_for(ensure_online(cli, False), timeout=2.5)
             except Exception:
                 pass
         _sp_mark_auto_sent(chat_id, text)
@@ -2573,7 +2573,7 @@ async def main(page: ft.Page):
             else:
                 raise
         if inspect.isawaitable(r):
-            await asyncio.wait_for(r, timeout=10.0)
+            await asyncio.wait_for(r, timeout=6.0)
         return True
 
     def _reply_to_id(msg):
@@ -2588,7 +2588,7 @@ async def main(page: ft.Page):
             target = st["entity_cache"].get(str(chat_id), chat_id)
             r = cli.get_messages(target, ids=msg_id)
             if inspect.isawaitable(r):
-                r = await asyncio.wait_for(r, timeout=8.0)
+                r = await asyncio.wait_for(r, timeout=4.0)
             if isinstance(r, (list, tuple)):
                 return r[0] if r else None
             return r
@@ -2698,7 +2698,7 @@ async def main(page: ft.Page):
                     if getattr(orig, "out", False):
                         await _special_send_reply(cli, chat_id, msg_id, "⚠️ نمی‌توانی خودت را انمی کنی.")
                         return
-                    target_id = getattr(orig, "sender_id", None)
+                    target_id = getattr(orig, "sender_id", None) or _v3x_mark_peer_id(getattr(orig, "from_id", None))
                     target_name = _display_name(getattr(orig, "sender", None))
             elif getattr(event, "is_private", False):
                 target_id = chat_id
@@ -2710,10 +2710,14 @@ async def main(page: ft.Page):
                 return
             if not target_name:
                 try:
-                    ent = cli.get_entity(target_id)
-                    if inspect.isawaitable(ent):
-                        ent = await asyncio.wait_for(ent, timeout=5.0)
-                    target_name = _display_name(ent)
+                    cached_ent = st["entity_cache"].get(str(target_id))
+                    if cached_ent is not None:
+                        target_name = _display_name(cached_ent)
+                    else:
+                        ent = cli.get_entity(target_id)
+                        if inspect.isawaitable(ent):
+                            ent = await asyncio.wait_for(ent, timeout=1.5)
+                        target_name = _display_name(ent)
                 except Exception:
                     pass
             target_name = target_name or str(target_id)
@@ -3105,7 +3109,7 @@ async def main(page: ft.Page):
             return False
 
     def _activate_special_now(cli=None):
-        """فعال‌سازی فوری قابلیت‌های ویژه + بیدار نگه‌داشتن اندروید و اتصال"""
+        """فعال‌سازی فوری قابلیت‌های ویژه + بیدار نگه‌داشتن اندروید و اتصال + پالس آپدیت زنده"""
         try:
             if cli is None:
                 cli = get_client()
@@ -3117,6 +3121,46 @@ async def main(page: ft.Page):
                 asyncio.create_task(get_my_ids(cli))
             if _v3x_conn_phase(cli) != "ok":
                 asyncio.create_task(_ensure_fast_conn(cli))
+            # شروع حلقه پالس سریع (هر ۲ ثانیه) تا سرور آپدیت‌ها را ۶۰ ثانیه نگه ندارد
+            pt = st.get("_special_pulse_task")
+            if pt is None or pt.done():
+                async def _special_pulse_loop():
+                    while True:
+                        await asyncio.sleep(2.0)
+                        try:
+                            if not _special_any_active() or st.get("plan") != "ultra":
+                                continue
+                            if st.get("turbo_running") or st.get("multi_running") or st.get("kick_running"):
+                                continue
+                            cur_c = st.get("client")
+                            if cur_c is None:
+                                continue
+                            if _v3x_conn_phase(cur_c) != "ok":
+                                await _ensure_fast_conn(cur_c)
+                                continue
+                            _ensure_special_handler(cur_c)
+                            _v3x_ensure_client_loops(cur_c)
+                            raw_c = getattr(cur_c, "_cli", cur_c)
+                            ping_cls = None
+                            for _mod_p in ("splusthon.tl.functions", "telethon.tl.functions"):
+                                if (st.get("platform") == "telegram") != ("telethon" in _mod_p):
+                                    continue
+                                try:
+                                    _m = importlib.import_module(_mod_p)
+                                    ping_cls = getattr(_m, "PingRequest", None)
+                                    if ping_cls is not None:
+                                        break
+                                except Exception:
+                                    pass
+                            if ping_cls is not None:
+                                _snd = getattr(raw_c, "_sender", None)
+                                if _snd is not None and callable(getattr(_snd, "send", None)):
+                                    await asyncio.wait_for(_snd.send(ping_cls(ping_id=random.getrandbits(63))), timeout=2.0)
+                        except asyncio.CancelledError:
+                            break
+                        except Exception:
+                            pass
+                st["_special_pulse_task"] = asyncio.create_task(_special_pulse_loop())
         except Exception:
             pass
     # === V3X_SPECIAL_STANDBY_END ===
@@ -4560,6 +4604,8 @@ async def main(page: ft.Page):
         if not is_ultra and st["active_tab"] in ("kick", "auto_fwd", "special"):
             st["active_tab"] = "chats"
         _ensure_special_handler(c)
+        if _special_any_active():
+            _activate_special_now(c)
         plat_tag = "تلگرام" if st.get("platform") == "telegram" else "سروش"
         plan_title = f"👑 V3X Ultra ({plat_tag})" if is_ultra else f"⚡ V3X Pro ({plat_tag})"
         log(f"سلف‌بات {'آلترا' if is_ultra else 'پرو'} با موفقیت متصل شد ✅", "#10B981")
@@ -6749,7 +6795,7 @@ async def main(page: ft.Page):
                 edit_status,
                 _title("❤️ قلب رنگی"),
                 heart_card,
-                _explain("توضیح: در پی‌وی و گپ کار می‌کند؛ وقتی روشن باشد، هر پیامی که می‌فرستی فوراً و بدون مکث (کمتر از یک‌صدم ثانیه) یک قلب ساده می‌گیرد و رنگ قلب مثل RGB دائمی هر حدود ۰٫۴۵ ثانیه یک رنگ عوض می‌کند و بلافاصله فعال می‌شود و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. هیچ صف یا انتظار FloodWait بین قابلیت‌ها وجود ندارد؛ انمی، آفلاین و ادیت همان لحظه اجرا می‌شوند. روی همه پیام‌های تو هم‌زمان می‌چرخد."),
+                _explain("توضیح: در پی‌وی و گپ کار می‌کند؛ وقتی روشن باشد، هر پیامی که می‌فرستی فوراً و بدون مکث (کمتر از یک‌صدم ثانیه) یک قلب ساده می‌گیرد و رنگ قلب مثل RGB دائمی هر حدود ۰٫۲ ثانیه یک رنگ عوض می‌کند و بلافاصله فعال می‌شود و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. هیچ صف یا انتظار FloodWait بین قابلیت‌ها وجود ندارد؛ انمی، آفلاین و ادیت همان لحظه اجرا می‌شوند. روی همه پیام‌های تو هم‌زمان می‌چرخد."),
                 _title("⚔️ انمی"),
                 enemy_card,
                 _explain("توضیح: در گپ روی پیام طرف ریپلای کن و بنویس «افزودن انمی»؛ برنامه روی پیام خودت ریپلای می‌زند، می‌نویسد انمی مشخص شد و آیدی طرف را نشان می‌دهد. در پی‌وی بدون ریپلای هم می‌توانی بنویسی. برای حذف، روی پیام طرف ریپلای کن و بنویس «حذف انمی» تا برنامه بگوید انمی حذف شد و آیدی را نشان دهد. بعد از آن هر پیامی که انمی در گپ یا پی‌وی بدهد، برنامه روی پیامش ریپلای می‌زند و یکی از پیام‌های ذخیره‌شده زیر را می‌گوید. به تک‌تک پیام‌هایش جواب داده می‌شود، حتی اگر تندتند پیام بدهد؛ هیچ سقفی ندارد."),
