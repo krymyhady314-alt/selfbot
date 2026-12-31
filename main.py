@@ -2541,7 +2541,7 @@ async def main(page: ft.Page):
             try:
                 r = make()
                 if inspect.isawaitable(r):
-                    await asyncio.wait_for(r, timeout=5.0)
+                    await r
                 return True
             except TypeError as ex:
                 last_err = ex
@@ -2555,7 +2555,7 @@ async def main(page: ft.Page):
         # اگر اتصال لحظه‌ای ناسالم باشد سریع بازیابی می‌شود.
         if _v3x_conn_phase(cli) != "ok":
             try:
-                await asyncio.wait_for(ensure_online(cli, False), timeout=2.5)
+                await ensure_online(cli, False)
             except Exception:
                 pass
         _sp_mark_auto_sent(chat_id, text)
@@ -2573,7 +2573,7 @@ async def main(page: ft.Page):
             else:
                 raise
         if inspect.isawaitable(r):
-            await asyncio.wait_for(r, timeout=6.0)
+            await r
         return True
 
     def _reply_to_id(msg):
@@ -2588,7 +2588,7 @@ async def main(page: ft.Page):
             target = st["entity_cache"].get(str(chat_id), chat_id)
             r = cli.get_messages(target, ids=msg_id)
             if inspect.isawaitable(r):
-                r = await asyncio.wait_for(r, timeout=4.0)
+                r = await r
             if isinstance(r, (list, tuple)):
                 return r[0] if r else None
             return r
@@ -2716,7 +2716,7 @@ async def main(page: ft.Page):
                     else:
                         ent = cli.get_entity(target_id)
                         if inspect.isawaitable(ent):
-                            ent = await asyncio.wait_for(ent, timeout=1.5)
+                            ent = await ent
                         target_name = _display_name(ent)
                 except Exception:
                     pass
@@ -2878,7 +2878,7 @@ async def main(page: ft.Page):
                         return
                     r = gm(chat_id, limit=3)
                     if inspect.isawaitable(r):
-                        r = await asyncio.wait_for(r, timeout=4.0)
+                        r = await r
                     if r is None:
                         return
                     if not isinstance(r, (list, tuple)):
@@ -3155,7 +3155,7 @@ async def main(page: ft.Page):
                             if ping_cls is not None:
                                 _snd = getattr(raw_c, "_sender", None)
                                 if _snd is not None and callable(getattr(_snd, "send", None)):
-                                    await asyncio.wait_for(_snd.send(ping_cls(ping_id=random.getrandbits(63))), timeout=2.0)
+                                    await _snd.send(ping_cls(ping_id=random.getrandbits(63)))
                         except asyncio.CancelledError:
                             break
                         except Exception:
