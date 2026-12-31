@@ -225,6 +225,7 @@ CHAN_SCHED_FILE, GRP_BOT_FILE = os.path.join(STORAGE_DIR, "v3x_chan_sched.json")
 EDIT_MSG_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_edit_msg_cfg.json")
 ENEMY_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_enemy_cfg.json")
 OFFLINE_CFG_FILE = os.path.join(STORAGE_DIR, "v3x_offline_cfg.json")
+LAST_PLATFORM_FILE = os.path.join(STORAGE_DIR, "v3x_last_platform.txt")
 
 def bind_async(fn, *args):
     async def _h(e): await fn(e, *args)
@@ -2107,7 +2108,7 @@ _V3X_EDIT_MSG_LINES = (
 )
 _V3X_EDIT_START_DELAY = 0.01
 _V3X_HEART_START_DELAY = 0.01
-_V3X_HEART_INTERVAL = 0.1
+_V3X_HEART_INTERVAL = 0.15
 _V3X_ENEMY_DEFAULTS = {"enabled": False, "reply_messages": [], "enemies": {}}
 _V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
 
@@ -2132,9 +2133,143 @@ def _v3x_edit_msg_sanitize(cfg):
     }
 
 def _v3x_edit_msg_variant(original, idx):
-    # ادیت‌های میانی: به ترتیب یکی از جمله‌های تعیین‌شده به متن اصلی اضافه می‌شود
-    line = _V3X_EDIT_MSG_LINES[idx % len(_V3X_EDIT_MSG_LINES)]
-    return f"{original} {line}"
+    # ادیت‌های میانی فقط متن جمله تعیین‌شده هستند (بدون متن اصلی)؛
+    # ادیت آخر در موتور ادیت متن اصلی را برمی‌گرداند.
+    return _V3X_EDIT_MSG_LINES[idx % len(_V3X_EDIT_MSG_LINES)]
+
+
+class _V3XSpecialEvent:
+    __slots__ = ("is_private", "is_group", "is_channel", "chat_id", "out")
+    def __init__(self, is_private=False, is_group=False, is_channel=False, chat_id=None, out=True):
+        self.is_private = bool(is_private)
+        self.is_group = bool(is_group)
+        self.is_channel = bool(is_channel)
+        self.chat_id = chat_id
+        self.out = bool(out)
+
+
+class _V3XSpecialMsg:
+    __slots__ = ("id", "reply_to_msg_id", "out", "message", "raw_text")
+    def __init__(self, msg_id=None, reply_to_msg_id=None, out=True, text=""):
+        self.id = msg_id
+        self.reply_to_msg_id = reply_to_msg_id
+        self.out = bool(out)
+        self.message = text or ""
+        self.raw_text = text or ""
+
+
+def _v3x_mark_peer_id(peer):
+    if peer is None:
+        return None
+    try:
+        from splusthon import utils as _v3x_su
+        v = _v3x_su.get_peer_id(peer)
+        if v is not None:
+            return v
+    except Exception:
+        pass
+    try:
+        from telethon import utils as _v3x_tu
+        v = _v3x_tu.get_peer_id(peer)
+        if v is not None:
+            return v
+    except Exception:
+        pass
+    try:
+        nm = type(peer).__name__
+        if nm in ("PeerUser", "InputPeerUser", "InputPeerUserFromMessage"):
+            return getattr(peer, "user_id", None)
+        if nm == "PeerChat":
+            return -int(getattr(peer, "chat_id", 0) or 0)
+        if nm == "PeerChannel":
+            return -1000000000000 - int(getattr(peer, "channel_id", 0) or 0)
+    except Exception:
+        pass
+    return None
+
+
+def _v3x_peer_is_pv(peer) -> bool:
+    if peer is None:
+        return False
+    nm = type(peer).__name__
+    if nm in ("InputPeerSelf", "PeerSelf", "InputPeerUser", "PeerUser", "InputPeerUserFromMessage", "User"):
+        return True
+    if nm in ("InputPeerChat", "PeerChat", "InputPeerChannel", "PeerChannel", "InputPeerChannelFromMessage", "Chat", "Channel"):
+        return False
+    return getattr(peer, "user_id", None) is not None and getattr(peer, "chat_id", None) is None and getattr(peer, "channel_id", None) is None
+
+def _v3x_peer_target(peer, raw_t=""):
+    """(chat_id, is_private, is_group, is_channel) برای مقصد ارسال."""
+    chat_id = _v3x_mark_peer_id(peer)
+    nm = type(peer).__name__ if peer is not None else ""
+    is_private = nm in ("InputPeerUser", "InputPeerSelf", "PeerUser", "PeerSelf", "InputPeerUserFromMessage")
+    is_channel = nm in ("InputPeerChannel", "PeerChannel", "InputPeerChannelFromMessage")
+    is_group = nm in ("InputPeerChat", "PeerChat")
+    if chat_id is None:
+        t = str(raw_t or "").strip()
+        if t.lstrip("-").isdigit():
+            v = int(t)
+            chat_id = v
+    if chat_id is not None and not (is_private or is_group or is_channel):
+        if chat_id > 0:
+            is_private = True
+        elif str(chat_id).startswith("-100"):
+            is_channel = True
+        else:
+            is_group = True
+    return chat_id, is_private, is_group, is_channel
+
+
+def _v3x_extract_sent_id(res, rand_id=None):
+    """استخراج message_id از پاسخ ارسال (Message یا Updates / UpdateShort*)."""
+    if res is None:
+        return None
+    try:
+        nm = type(res).__name__
+        if nm in ("UpdateShortSentMessage", "UpdateShortMessage", "UpdateShortChatMessage"):
+            return getattr(res, "id", None) or getattr(res, "message_id", None)
+        if nm in ("Message", "MessageService"):
+            return getattr(res, "id", None)
+        if not hasattr(res, "updates") and hasattr(res, "id") and hasattr(res, "peer_id"):
+            return getattr(res, "id", None)
+        best = None
+        for u in (getattr(res, "updates", None) or []):
+            unm = type(u).__name__
+            if unm == "UpdateMessageID":
+                if rand_id is not None and getattr(u, "random_id", None) == rand_id:
+                    mid = getattr(u, "id", None)
+                    if mid:
+                        return mid
+                mid = getattr(u, "id", None)
+            elif unm in ("UpdateNewMessage", "UpdateNewChannelMessage"):
+                mid = getattr(getattr(u, "message", None), "id", None)
+            elif unm == "UpdateShortSentMessage":
+                mid = getattr(u, "id", None)
+            else:
+                mid = None
+            if mid:
+                best = mid if best is None else max(best, mid)
+        for m in (getattr(res, "messages", None) or []):
+            mid = getattr(m, "id", None) or getattr(m, "message_id", None)
+            if mid and bool(getattr(m, "out", True)):
+                best = mid if best is None else max(best, mid)
+        if best is not None:
+            return best
+        if isinstance(res, dict):
+            for k in ("id", "message_id", "msg_id"):
+                v = res.get(k)
+                if isinstance(v, int) and v > 0:
+                    return v
+            for u in (res.get("updates") or []):
+                if isinstance(u, dict):
+                    v = u.get("id") or u.get("message_id")
+                    if isinstance(v, int) and v > 0:
+                        best = v if best is None else max(best, v)
+            return best
+    except Exception:
+        pass
+    return None
+
 
 def _v3x_special_normalize(text):
     s = re.sub(r"\s+", " ", str(text or "").strip().lower())
@@ -2298,7 +2433,6 @@ async def main(page: ft.Page):
         return st["client"]
 
     # === V3X_EDIT_MSG_ENGINE_BEGIN ===
-    _edit_msg_seen = {}
 
     def _edit_msg_cfg_path():
         return TG_EDIT_MSG_CFG_FILE if st.get("platform") == "telegram" else EDIT_MSG_CFG_FILE
@@ -2443,7 +2577,7 @@ async def main(page: ft.Page):
                     if not _heart_still_on():
                         break
                     try:
-                        await _edit_msg_call(cli, chat_id, msg_id, _heart_variant(idx), entities)
+                        await _edit_msg_call(cli, chat_id, msg_id, _heart_variant(idx), None)
                         idx += 1
                         done = True
                         errors = 0
@@ -2464,7 +2598,7 @@ async def main(page: ft.Page):
             finally:
                 if done:
                     try:
-                        await _edit_msg_call(cli, chat_id, msg_id, final_text, entities)
+                        await _edit_msg_call(cli, chat_id, msg_id, final_text, None)
                     except Exception:
                         pass
             return
@@ -2481,7 +2615,8 @@ async def main(page: ft.Page):
                 variant = _v3x_edit_msg_variant(original, idx)
                 if len(variant) > 4000:
                     break
-                await _edit_msg_call(cli, chat_id, msg_id, variant, entities)
+                # ادیت‌های میانی فقط جمله هستند و متن اصلی را ندارند؛ بدون entities متن اصلی
+                await _edit_msg_call(cli, chat_id, msg_id, variant, None)
                 done_intermediate = True
         except Exception as ex:
             log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
@@ -2577,12 +2712,158 @@ async def main(page: ft.Page):
         except Exception as ex:
             log(f"🌙 خطای آفلاین مود: {ex}", RED_NEON)
 
+    # === V3X_SPECIAL_STANDBY_BEGIN ===
+    _special_seen = {}
+
+    def _special_any_active():
+        return bool(edit_msg_cfg.get("enabled") or edit_msg_cfg.get("heart_enabled") or enemy_cfg.get("enabled") or offline_cfg.get("enabled"))
+
+    def _special_seen_mark(kind, chat_id, msg_id):
+        """جلوگیری از پردازش دوباره یک پیام (رویداد + هوک خام + ارسال مستقیم)"""
+        if msg_id is None:
+            return True
+        key = (kind, str(chat_id), str(msg_id))
+        now = time.monotonic()
+        for k, ts in list(_special_seen.items()):
+            if now - ts > 600:
+                _special_seen.pop(k, None)
+        if key in _special_seen:
+            return False
+        if len(_special_seen) > 1500:
+            _special_seen.clear()
+        _special_seen[key] = now
+        return True
+
+    def _special_schedule_outgoing(cli, chat_id, msg_id, text, entities=None, reply_to_id=None,
+                                   is_private=False, is_group=False, is_channel=False):
+        """پیام ارسالی خود کاربر (از داخل برنامه یا دستگاه دیگر): آماده‌باش فوری."""
+        try:
+            if cli is None or st.get("client") is not cli or st.get("plan") != "ultra":
+                return False
+            if not _special_any_active() or msg_id is None or chat_id is None:
+                return False
+            text = text if isinstance(text, str) else ""
+            norm = _v3x_special_normalize(text)
+            if enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی"):
+                if not _special_seen_mark("out", chat_id, msg_id):
+                    return True
+                fake_ev = _V3XSpecialEvent(is_private=is_private, is_group=is_group, is_channel=is_channel, chat_id=chat_id, out=True)
+                fake_msg = _V3XSpecialMsg(msg_id=msg_id, reply_to_msg_id=reply_to_id, out=True, text=text)
+                asyncio.create_task(_enemy_command(cli, fake_ev, fake_msg, chat_id, msg_id, norm.startswith("افزودن")))
+                return True
+            heart = _heart_active()
+            if not (_edit_msg_active() or heart):
+                return False
+            if not text.strip() or len(text) >= 4096:
+                return False
+            if not _special_seen_mark("out", chat_id, msg_id):
+                return False
+            st["edit_msg_pending"] = int(st.get("edit_msg_pending", 0)) + 1
+            async def _job():
+                try:
+                    await _edit_msg_run(cli, chat_id, msg_id, text, entities, heart=heart)
+                finally:
+                    st["edit_msg_pending"] = max(0, int(st.get("edit_msg_pending", 1)) - 1)
+            asyncio.create_task(_job())
+            return True
+        except Exception:
+            return False
+
+    def _v3x_after_outgoing_sent(cli, peer, raw_t, text, entities, res, rep_id, rand_id=None):
+        """بعد از ارسال مستقیم از داخل برنامه: حتی اگر سرور فقط UpdateShortSentMessage
+        برگرداند (و آپدیت جداگانه‌ای push نکند) ادیت/قلب/انمی فوراً روی پیام اعمال شود."""
+        try:
+            if cli is None or st.get("client") is not cli or st.get("plan") != "ultra":
+                return
+            if not _special_any_active():
+                return
+            text = text if isinstance(text, str) else ""
+            chat_id, is_priv, is_grp, is_ch = _v3x_peer_target(peer, raw_t)
+            mid = _v3x_extract_sent_id(res, rand_id)
+            if chat_id is not None and mid is not None:
+                _special_schedule_outgoing(cli, chat_id, mid, text, entities, rep_id, is_priv, is_grp, is_ch)
+                return
+            # اگر آیدی پیام از پاسخ قابل استخراج نبود، یک‌بار کوتاه بعد از ارسال از آخرین پیام‌ها پیدا می‌شود
+            if chat_id is None or not text.strip():
+                return
+            heart = _heart_active()
+            norm = _v3x_special_normalize(text)
+            enemy_cmd = enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی")
+            if not (_edit_msg_active() or heart or enemy_cmd):
+                return
+            async def _resolve_and_run():
+                try:
+                    await asyncio.sleep(0.08)
+                    gm = getattr(cli, "get_messages", None)
+                    if not callable(gm):
+                        return
+                    r = gm(chat_id, limit=3)
+                    if inspect.isawaitable(r):
+                        r = await asyncio.wait_for(r, timeout=4.0)
+                    if r is None:
+                        return
+                    if not isinstance(r, (list, tuple)):
+                        try:
+                            r = list(r)
+                        except Exception:
+                            r = [r]
+                    for m in r:
+                        if not getattr(m, "out", False):
+                            continue
+                        mtxt = getattr(m, "message", None)
+                        if not isinstance(mtxt, str):
+                            mtxt = getattr(m, "raw_text", None) or ""
+                        if mtxt.strip() != text.strip():
+                            continue
+                        _special_schedule_outgoing(cli, chat_id, getattr(m, "id", None), text,
+                                                   getattr(m, "entities", None) or entities, rep_id,
+                                                   is_priv, is_grp, is_ch)
+                        return
+                except Exception:
+                    pass
+            asyncio.create_task(_resolve_and_run())
+        except Exception:
+            pass
+
+    def _special_handle_incoming(cli, chat_id, msg_id, sender_id, text, is_channel=False, is_group=False,
+                                 is_private=False, event=None, msg=None):
+        try:
+            if cli is None or st.get("client") is not cli or st.get("plan") != "ultra":
+                return
+            if not _special_any_active():
+                return
+            if is_channel and not is_group:
+                return
+            if sender_id is None or str(sender_id) in {str(x) for x in st.get("my_ids", set())}:
+                return
+            text = text if isinstance(text, str) else ""
+            if chat_id is None or msg_id is None:
+                return
+            if enemy_cfg.get("enabled") and str(sender_id) in enemy_cfg.get("enemies", {}) and enemy_cfg.get("reply_messages"):
+                if _special_seen_mark("in", chat_id, msg_id):
+                    asyncio.create_task(_enemy_reply(cli, chat_id, msg_id, sender_id))
+                return
+            if offline_cfg.get("enabled") and text.strip():
+                norm = _v3x_special_normalize(text)
+                pair = next((p for p in offline_cfg.get("pairs", []) if _v3x_special_normalize(p.get("trigger")) == norm), None)
+                if pair is None:
+                    return
+                if not _special_seen_mark("in", chat_id, msg_id):
+                    return
+                if event is None:
+                    event = _V3XSpecialEvent(is_private=is_private, is_group=is_group, is_channel=is_channel, chat_id=chat_id, out=False)
+                if msg is None:
+                    msg = _V3XSpecialMsg(msg_id=msg_id, reply_to_msg_id=None, out=False, text=text)
+                asyncio.create_task(_offline_reply(cli, event, msg, chat_id, msg_id, pair))
+        except Exception:
+            pass
+
     def _make_special_handler(cli):
         async def _handler(event):
             try:
                 if st.get("client") is not cli or st.get("plan") != "ultra":
                     return
-                if not (edit_msg_cfg.get("enabled") or edit_msg_cfg.get("heart_enabled") or enemy_cfg.get("enabled") or offline_cfg.get("enabled")):
+                if not _special_any_active():
                     return
                 msg = getattr(event, "message", None) or event
                 text = getattr(event, "raw_text", None) or getattr(msg, "raw_text", None) or getattr(msg, "message", None) or getattr(msg, "text", None) or ""
@@ -2595,61 +2876,110 @@ async def main(page: ft.Page):
                 if chat_id is None or msg_id is None:
                     return
                 is_out = bool(getattr(event, "out", False) or getattr(msg, "out", False))
+                is_private = bool(getattr(event, "is_private", False))
+                is_group = bool(getattr(event, "is_group", False))
+                is_channel = bool(getattr(event, "is_channel", False))
                 if is_out:
-                    norm = _v3x_special_normalize(text)
-                    if enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی"):
-                        asyncio.create_task(_enemy_command(cli, event, msg, chat_id, msg_id, norm.startswith("افزودن")))
-                        return
-                    heart = _heart_active()
-                    if not (_edit_msg_active() or heart):
-                        return
                     if getattr(msg, "fwd_from", None) is not None or getattr(msg, "via_bot_id", None):
                         return
                     if getattr(msg, "reply_markup", None) is not None:
                         return
-                    if not text.strip() or len(text) >= 4096:
-                        return
-                    key = (str(st.get("platform")), str(chat_id), str(msg_id))
-                    now = time.monotonic()
-                    for k, ts in list(_edit_msg_seen.items()):
-                        if now - ts > 600:
-                            _edit_msg_seen.pop(k, None)
-                    if key in _edit_msg_seen:
-                        return
-                    if len(_edit_msg_seen) > 500:
-                        _edit_msg_seen.clear()
-                    _edit_msg_seen[key] = now
-                    st["edit_msg_pending"] = int(st.get("edit_msg_pending", 0)) + 1
-                    async def _job():
-                        try:
-                            await _edit_msg_run(cli, chat_id, msg_id, text, getattr(msg, "entities", None), heart=heart)
-                        finally:
-                            st["edit_msg_pending"] = max(0, int(st.get("edit_msg_pending", 1)) - 1)
-                    asyncio.create_task(_job())
-                    return
-                # پیام ورودی: اول چک‌های ارزان، بدون هیچ درخواست اضافه به سرور
-                if getattr(event, "is_channel", False) and not getattr(event, "is_group", False):
+                    _special_schedule_outgoing(cli, chat_id, msg_id, text, getattr(msg, "entities", None),
+                                               _reply_to_id(msg), is_private, is_group, is_channel)
                     return
                 sender_id = getattr(event, "sender_id", None) or getattr(msg, "sender_id", None)
-                if sender_id is None or str(sender_id) in {str(x) for x in st.get("my_ids", set())}:
-                    return
-                if enemy_cfg.get("enabled") and str(sender_id) in enemy_cfg.get("enemies", {}) and enemy_cfg.get("reply_messages"):
-                    asyncio.create_task(_enemy_reply(cli, chat_id, msg_id, sender_id))
-                    return
-                if offline_cfg.get("enabled") and text.strip():
-                    norm = _v3x_special_normalize(text)
-                    pair = next((p for p in offline_cfg.get("pairs", []) if _v3x_special_normalize(p.get("trigger")) == norm), None)
-                    if pair is None:
-                        return
-                    asyncio.create_task(_offline_reply(cli, event, msg, chat_id, msg_id, pair))
+                _special_handle_incoming(cli, chat_id, msg_id, sender_id, text, is_channel, is_group, is_private, event, msg)
             except Exception:
                 pass
         return _handler
 
+    def _special_on_raw_update(cli, update):
+        """دریافت مطمئن آپدیت‌ها مستقیماً از حلقه آپدیت کلاینت (بدون وابستگی به EventBuilder)"""
+        try:
+            if cli is None or st.get("client") is not cli or st.get("plan") != "ultra" or not _special_any_active():
+                return
+            nm = type(update).__name__
+            if nm in ("UpdateNewMessage", "UpdateNewChannelMessage"):
+                msg = getattr(update, "message", None)
+                if msg is None or not hasattr(msg, "peer_id"):
+                    return
+                mid = getattr(msg, "id", None)
+                peer = getattr(msg, "peer_id", None)
+                chat_id = _v3x_mark_peer_id(peer)
+                pnm = type(peer).__name__
+                is_private = pnm == "PeerUser"
+                is_channel = pnm == "PeerChannel"
+                is_group = pnm == "PeerChat"
+                text = getattr(msg, "message", None) or ""
+                if not isinstance(text, str):
+                    text = ""
+                if bool(getattr(msg, "out", False)):
+                    if getattr(msg, "fwd_from", None) is not None or getattr(msg, "via_bot_id", None):
+                        return
+                    if getattr(msg, "reply_markup", None) is not None:
+                        return
+                    _special_schedule_outgoing(cli, chat_id, mid, text, getattr(msg, "entities", None),
+                                               _reply_to_id(msg), is_private, is_group, is_channel)
+                else:
+                    sender_id = _v3x_mark_peer_id(getattr(msg, "from_id", None))
+                    if sender_id is None and is_private:
+                        sender_id = chat_id
+                    _special_handle_incoming(cli, chat_id, mid, sender_id, text, is_channel, is_group, is_private, None, msg)
+            elif nm == "UpdateShortMessage":
+                mid = getattr(update, "id", None)
+                uid = getattr(update, "user_id", None)
+                text = getattr(update, "message", None) or ""
+                if not isinstance(text, str):
+                    text = ""
+                if bool(getattr(update, "out", False)):
+                    if getattr(update, "fwd_from", None) is not None or getattr(update, "via_bot_id", None):
+                        return
+                    _special_schedule_outgoing(cli, uid, mid, text, getattr(update, "entities", None),
+                                               _reply_to_id(update), True, False, False)
+                else:
+                    _special_handle_incoming(cli, uid, mid, uid, text, False, False, True, None, update)
+            elif nm == "UpdateShortChatMessage":
+                mid = getattr(update, "id", None)
+                cid_raw = getattr(update, "chat_id", None)
+                chat_id = -int(cid_raw) if cid_raw is not None else None
+                text = getattr(update, "message", None) or ""
+                if not isinstance(text, str):
+                    text = ""
+                if bool(getattr(update, "out", False)):
+                    if getattr(update, "fwd_from", None) is not None or getattr(update, "via_bot_id", None):
+                        return
+                    _special_schedule_outgoing(cli, chat_id, mid, text, getattr(update, "entities", None),
+                                               _reply_to_id(update), False, True, False)
+                else:
+                    _special_handle_incoming(cli, chat_id, mid, getattr(update, "from_id", None), text, False, True, False, None, update)
+        except Exception:
+            pass
+
     def _ensure_special_handler(cli):
-        if cli is None or st.get("_special_handler_client") is cli:
+        if cli is None:
             return False
         try:
+            raw_cli = getattr(cli, "_cli", cli)
+            # نصب هوک خام روی _dispatch_update برای اطمینان از آماده‌باش فوری
+            if not getattr(raw_cli, "_v3x_special_disp_wrapped", False):
+                orig_disp = getattr(raw_cli, "_dispatch_update", None)
+                if callable(orig_disp):
+                    async def _v3x_special_disp_wrap(*args, _orig=orig_disp, _cli=cli, **kwargs):
+                        try:
+                            if args:
+                                _special_on_raw_update(_cli, args[0])
+                            elif "update" in kwargs:
+                                _special_on_raw_update(_cli, kwargs.get("update"))
+                        except Exception:
+                            pass
+                        return await _orig(*args, **kwargs)
+                    try:
+                        raw_cli._dispatch_update = _v3x_special_disp_wrap
+                        raw_cli._v3x_special_disp_wrapped = True
+                    except Exception:
+                        pass
+            if st.get("_special_handler_client") is cli:
+                return False
             if st.get("platform") == "telegram" or getattr(cli, "_is_telegram", False):
                 from telethon import events as _special_events
             else:
@@ -2663,6 +2993,7 @@ async def main(page: ft.Page):
         except Exception as ex:
             log(f"👑 فعال‌سازی قابلیت‌های ویژه ناموفق بود: {ex}", RED_NEON)
             return False
+    # === V3X_SPECIAL_STANDBY_END ===
     # === V3X_EDIT_MSG_ENGINE_END ===
 
     async def get_my_ids(c) -> set[str]:
@@ -3213,16 +3544,22 @@ async def main(page: ft.Page):
                             except Exception:
                                 pass
                         _req = _send_msg_req_cls(**req_kwargs)
-                        await _call_send(lambda *a, **k: cli(_req), None, None, None)
+                        sent_res = await _call_send(lambda *a, **k: cli(_req), None, None, None)
                     else:
                         sfn = getattr(cli, "send_message", None) or getattr(cli, "send_text", None)
                         if not callable(sfn):
                             return False
-                        await _call_send(sfn, peer, parsed_text, eff_rep)
+                        sent_res = await _call_send(sfn, peer, parsed_text, eff_rep)
                     st["last_net_ok"] = time.monotonic()
                     st["_consec_to"] = 0
                     if flood_box is not None: flood_box[0] = 0
                     await send_gate.on_success()
+                    try:
+                        _rep_id = int(getattr(eff_rep, "id", eff_rep)) if eff_rep is not None else None
+                    except Exception:
+                        _rep_id = None
+                    _v3x_after_outgoing_sent(cli, peer, raw_t, parsed_text, parsed_entities,
+                                             sent_res, _rep_id, rand_id)
                     return True
                 except asyncio.CancelledError:
                     cur_t = asyncio.current_task()
@@ -3668,6 +4005,11 @@ async def main(page: ft.Page):
                 await asyncio.sleep(0.5)
                 if st.get('_bg_gen', 0) != _wd_gen:
                     break
+                try:
+                    if st.get('client') is not None:
+                        _ensure_special_handler(st.get('client'))
+                except Exception:
+                    pass
                 tick_i += 1
                 if tick_i < 40 or st.get('turbo_running') or st.get('multi_running'):
                     continue
@@ -3704,6 +4046,11 @@ async def main(page: ft.Page):
             except Exception: pass
             if clock_cfg.get("enabled"): asyncio.create_task(sync_clock(get_client(), False))
             asyncio.create_task(process_channel_schedules(get_client()))
+            try:
+                if st.get("client") is not None:
+                    _ensure_special_handler(st.get("client"))
+            except Exception:
+                pass
         try: await asyncio.start_server(_tick, "127.0.0.1", 48392)
         except Exception: pass
         async def _loop():
@@ -3754,6 +4101,11 @@ async def main(page: ft.Page):
 
     async def enter_selected_platform(plat: str):
         st["platform"] = plat
+        try:
+            with open(LAST_PLATFORM_FILE, "w", encoding="utf-8") as _lpf:
+                _lpf.write(plat)
+        except Exception:
+            pass
         st["_bg_gen"] = int(st.get("_bg_gen", 0)) + 1
         st["client"] = None
         st["my_ids"] = set()
@@ -3888,7 +4240,47 @@ async def main(page: ft.Page):
         )
         safe_up()
 
+    def _v3x_has_saved_session(plat: str) -> bool:
+        base = os.path.basename(TG_SESSION_PATH if plat == "telegram" else SESSION_PATH)
+        try:
+            for f in os.listdir(STORAGE_DIR):
+                if f.startswith(base):
+                    p = os.path.join(STORAGE_DIR, f)
+                    try:
+                        if os.path.isfile(p) and os.path.getsize(p) > 0:
+                            return True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return False
+
+    def _v3x_last_platform() -> str:
+        try:
+            with open(LAST_PLATFORM_FILE, "r", encoding="utf-8") as _lpf:
+                p = (_lpf.read() or "").strip().lower()
+            if p in ("soroush", "telegram"):
+                return p
+        except Exception:
+            pass
+        # اگر فایل پلتفرم نبود، بر اساس وجود نشست تلگرام حدس بزن
+        try:
+            if _v3x_has_saved_session("telegram") and not _v3x_has_saved_session("soroush"):
+                return "telegram"
+        except Exception:
+            pass
+        return "soroush"
+
     async def after_lic():
+        # ورود خودکار به آخرین پلتفرم استفاده‌شده تا پس از بسته شدن/بازگشت برنامه
+        # یا راه‌اندازی مجدد پس‌زمینه، بدون نیاز به لمس کاربر وصل شود و قابلیت‌ها فعال بمانند
+        try:
+            last_plat = _v3x_last_platform()
+            if _v3x_has_saved_session(last_plat):
+                await enter_selected_platform(last_plat)
+                return
+        except Exception:
+            pass
         show_platform_selector()
 
     def show_license(msg: str = ""):
@@ -4027,6 +4419,7 @@ async def main(page: ft.Page):
                 else:
                     raw_g = getattr(c_g, "_cli", c_g)
                     _v3x_hook_connection_recv(getattr(raw_g, "_sender", None))
+                _ensure_special_handler(c_g)
                 _v3x_maybe_gc(force=False)
             except Exception:
                 pass
@@ -6100,7 +6493,7 @@ async def main(page: ft.Page):
                 log("✏️ ادیت پیام روشن شد ✅" if v else "✏️ ادیت پیام خاموش شد", "#10B981" if v else RED_LIGHT)
                 safe_up()
 
-            edit_card, edit_ref = make_toggle("✏️ ادیت خودکار پیام", "هر پیامی که خودت در پی‌وی یا گپ بفرستی با جمله‌های تعیین‌شده ادیت می‌شود و ادیت آخر متن اصلی است", bool(cfg["enabled"]), _edit_toggle)
+            edit_card, edit_ref = make_toggle("✏️ ادیت خودکار پیام", "هر پیامی که خودت در پی‌وی یا گپ بفرستی؛ ادیت‌های میانی فقط جمله‌های تعیین‌شده هستند (بدون متن اصلی) و ادیت آخر دقیقاً متن اصلی را برمی‌گرداند", bool(cfg["enabled"]), _edit_toggle)
 
             async def _save_edit(e):
                 _apply_edit_fields()
@@ -6122,7 +6515,7 @@ async def main(page: ft.Page):
                     _ensure_special_handler(get_client())
                 log("❤️ قلب رنگی روشن شد ✅" if v else "❤️ قلب رنگی خاموش شد", "#10B981" if v else RED_LIGHT)
                 safe_up()
-            heart_card, heart_ref = make_toggle("❤️ قلب رنگی", "در پی‌وی و گپ؛ قلب ساده با رنگ‌های RGB سریع می‌چرخد تا تیکش را خاموش کنی", bool(cfg["heart_enabled"]), _heart_toggle)
+            heart_card, heart_ref = make_toggle("❤️ قلب رنگی", "در پی‌وی و گپ؛ قلب ساده با رنگ‌های RGB با سرعت متعادل می‌چرخد تا تیکش را خاموش کنی", bool(cfg["heart_enabled"]), _heart_toggle)
 
             # ---- انمی ----
             def _enemy_status_text():
@@ -6278,7 +6671,7 @@ async def main(page: ft.Page):
             except Exception: pass
             st["client"] = None
             for f in os.listdir(STORAGE_DIR):
-                if f.startswith(os.path.basename(SESSION_PATH)):
+                if f.startswith(os.path.basename(SESSION_PATH)) or f.startswith(os.path.basename(TG_SESSION_PATH)):
                     try: os.remove(os.path.join(STORAGE_DIR, f))
                     except Exception: pass
             show_phone("از حساب خارج شدید.")
