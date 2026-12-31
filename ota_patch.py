@@ -1951,12 +1951,12 @@ class _V3XSendGate:
       سرور متوقف و بعد ادامه می‌دهد و خطا در UI نمایش داده می‌شود.
     """
 
-    _CFG_VER = 6
-    # سرعت پایه امن (بیشترین سرعت مجاز حالت یکنواخت؛ تست/کالیبراسیون تندتر انجام نمی‌شود)
-    _DEFAULT_PEER_GAP = 0.2
-    _DEFAULT_SMOOTH_GLOBAL = 0.2
-    _MIN_PEER_GAP = 0.2
-    _MIN_SMOOTH_GLOBAL = 0.2
+    _CFG_VER = 7
+    # حداکثر سرعت: هیچ فاصله‌ای بین ارسال‌ها اعمال نمی‌شود
+    _DEFAULT_PEER_GAP = 0.0
+    _DEFAULT_SMOOTH_GLOBAL = 0.0
+    _MIN_PEER_GAP = 0.0
+    _MIN_SMOOTH_GLOBAL = 0.0
     _MAX_PEER_GAP = 10.0
     _MAX_SMOOTH_GLOBAL = 5.0
     _OK_STEP = 8
@@ -1976,28 +1976,18 @@ class _V3XSendGate:
                 return float(saved.get(key, default))
             except Exception:
                 return default
-        gap = _num("gap", 0.0)
-        floor = _num("floor", 0.0)
-        peer_gap = _num("peer_gap", self._DEFAULT_PEER_GAP)
-        smooth_global = _num("smooth_global", self._DEFAULT_SMOOTH_GLOBAL)
-        peer_ceiling = _num("peer_ceiling", 0.0)
-        global_ceiling = _num("global_ceiling", 0.0)
-        self.gap = min(max(gap, 0.0), 0.012)
-        self.floor = min(max(floor, 0.0), self.gap)
-        self.peer_gap = min(max(peer_gap, self._MIN_PEER_GAP), self._MAX_PEER_GAP)
-        self.smooth_global = min(max(smooth_global, self._MIN_SMOOTH_GLOBAL), self._MAX_SMOOTH_GLOBAL)
-        # سقف ممنوع یادگرفته‌شده: بزرگ‌ترین فاصله‌ای که با آن FloodWait خورده
-        # (۰ یعنی هنوز FloodWait ندیدیم و می‌توانیم سریع‌تر شویم)
-        self.peer_ceiling = min(max(peer_ceiling, 0.0), self._MAX_PEER_GAP)
-        self.global_ceiling = min(max(global_ceiling, 0.0), self._MAX_SMOOTH_GLOBAL)
+        # حداکثر سرعت: فاصله‌ها همیشه صفر هستند و تنظیمات قدیمی/پروفایل نادیده گرفته می‌شوند
+        self.gap = 0.0
+        self.floor = 0.0
+        self.peer_gap = 0.0
+        self.smooth_global = 0.0
+        self.peer_ceiling = 0.0
+        self.global_ceiling = 0.0
         self._accel_ticks = 0
         try:
             self.last_flood = float(saved.get("last_flood", 0.0) or 0.0)
         except Exception:
             self.last_flood = 0.0
-        # اگر همین چند دقیقه پیش محدودیت خورده بود، فقط اندکی (۶ms) شروع‌ها پخش می‌شوند
-        if self.last_flood and (time.time() - self.last_flood) < 1800:
-            self.gap = min(0.012, max(self.gap, 0.006))
         self.flood_until = 0.0
         self.next_global = 0.0
         self.peer_next = {}
@@ -2012,69 +2002,12 @@ class _V3XSendGate:
             pass
 
     def _apply_profile_locked(self, data) -> bool:
-        """اعمال امن پروفایل مشترک: فقط سرعت را امن‌تر/کندتر می‌کند و هرگز از پایه تندتر نمی‌شود."""
-        if not isinstance(data, dict):
-            return False
-        try:
-            pver = int(data.get("ver", self._CFG_VER))
-            if pver != self._CFG_VER:
-                return False
-        except Exception:
-            return False
-        try:
-            pg = float(data.get("peer_gap", 0.0) or 0.0)
-            sg = float(data.get("smooth_global", 0.0) or 0.0)
-            pc = float(data.get("peer_ceiling", 0.0) or 0.0)
-            gc = float(data.get("global_ceiling", 0.0) or 0.0)
-        except Exception:
-            return False
-        if pg <= 0 and sg <= 0 and pc <= 0 and gc <= 0:
-            return False
-        pg = min(max(pg, self._MIN_PEER_GAP), self._MAX_PEER_GAP)
-        sg = min(max(sg, self._MIN_SMOOTH_GLOBAL), self._MAX_SMOOTH_GLOBAL)
-        pc = min(max(pc, 0.0), self._MAX_PEER_GAP)
-        gc = min(max(gc, 0.0), self._MAX_SMOOTH_GLOBAL)
-        changed = False
-        if pg > self.peer_gap:
-            self.peer_gap = pg; changed = True
-        if sg > self.smooth_global:
-            self.smooth_global = sg; changed = True
-        if pc > self.peer_ceiling:
-            self.peer_ceiling = pc; changed = True
-        if gc > self.global_ceiling:
-            self.global_ceiling = gc; changed = True
-        return changed
+        """حداکثر سرعت: پروفایل سرعت مشترک اعمال نمی‌شود تا ارسال کند نشود."""
+        return False
 
     async def refresh_profile(self):
-        """دانلود پروفایل سرعت مشترک (تنظیمات تست‌کننده اول) و اعمال امن روی این نصب."""
-        try:
-            import ssl as _p_ssl
-            def _fetch_profile():
-                ctx = _p_ssl._create_unverified_context()
-                req = urllib.request.Request(self._PROFILE_URL, headers={"User-Agent": "V3X-PACE/9.6.5"})
-                with urllib.request.urlopen(req, timeout=5.0, context=ctx) as resp:
-                    if getattr(resp, "status", 200) != 200:
-                        return ""
-                    return resp.read(65536).decode("utf-8", errors="ignore")
-            raw = await asyncio.to_thread(_fetch_profile)
-            if not raw or not raw.strip():
-                return False
-            data = json.loads(raw)
-            if not isinstance(data, dict):
-                return False
-            if int(data.get("ver", self._CFG_VER)) != self._CFG_VER:
-                return False
-            try:
-                save_json(os.path.join(STORAGE_DIR, self._PROFILE_CACHE), data)
-            except Exception:
-                pass
-            async with self._lock:
-                changed = self._apply_profile_locked(data)
-                if changed:
-                    self._save_locked()
-            return bool(changed)
-        except Exception:
-            return False
+        """حداکثر سرعت: دریافت پروفایل کندکننده غیرفعال است."""
+        return False
 
     def export_profile(self) -> dict:
         """خروجی آماده برای انتشار در pace_profile.json (تنظیمات سرعت این دستگاه)."""
@@ -2109,8 +2042,9 @@ class _V3XSendGate:
         return 0.0
 
     async def wait_turn(self, peer_key: str, is_running, smooth: bool = True) -> bool:
-        """تا فراهم‌شدن نوبت این پیام صبر می‌کند؛ اگر ارسال متوقف شد False برمی‌گرداند."""
-        pkey = str(peer_key or "")
+        """حداکثر سرعت: بدون هیچ فاصله‌ای فوراً اجازه ارسال می‌دهد."""
+        if not is_running():
+            return False
         while True:
             if not is_running():
                 return False
@@ -2119,20 +2053,7 @@ class _V3XSendGate:
                 if self.flood_until > now:
                     delay = min(0.25, self.flood_until - now)
                 else:
-                    gap_now = self.effective_gap(smooth)
-                    peer_gap_now = self.peer_gap if smooth else 0.0
-                    global_gap_now = max(gap_now, self.smooth_global) if smooth else 0.0
-                    target = max(self.next_global, self.peer_next.get(pkey, 0.0))
-                    if target <= now + 0.0005:
-                        if global_gap_now > 0:
-                            self.next_global = now + global_gap_now
-                        if peer_gap_now > 0:
-                            self.peer_next[pkey] = now + max(global_gap_now, peer_gap_now)
-                        if len(self.peer_next) > 500:
-                            cut = now - 10.0
-                            self.peer_next = {k: v for k, v in self.peer_next.items() if v > cut}
-                        return True
-                    delay = min(max(0.001, target - now), 0.12)
+                    return True
             await asyncio.sleep(delay)
 
     async def on_flood(self, seconds, peer_key: str = "", scope: str = "both"):
@@ -2175,10 +2096,21 @@ class _V3XSendGate:
 # قابلیت «ادیت پیام» (فقط Ultra): هر پیام خروجی کاربر چند بار با تغییر کوچک
 # شبیه متن اصلی ادیت می‌شود و آخرین ادیت دقیقاً متن اصلی است.
 _V3X_EDIT_MSG_DEFAULTS = {"enabled": False, "edit_count": 5, "edit_interval_sec": 0.5, "heart_enabled": False}
-_V3X_HEARTS = ("❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "💖", "💗", "💓")
+# فقط قلب‌های ساده و یکدست (شکل ثابت) با چرخه رنگ آرام مثل RGB
+_V3X_HEARTS = ("❤️", "🧡", "💛", "💚", "💙", "💜", "🤎", "🖤", "🤍")
+# متن‌های ادیت پیام: به ترتیب روی پیام اصلی اضافه می‌شوند و آخرین ادیت متن اصلی است
+_V3X_EDIT_MSG_LINES = (
+    "خامنه ای کسکشه",
+    "خامنه کیری",
+    "سلام خ",
+    "سلم",
+    "دلام ارجیبی",
+)
+_V3X_EDIT_START_DELAY = 0.01
+_V3X_HEART_START_DELAY = 0.01
+_V3X_HEART_INTERVAL = 0.1
 _V3X_ENEMY_DEFAULTS = {"enabled": False, "reply_messages": [], "enemies": {}}
 _V3X_OFFLINE_DEFAULTS = {"enabled": False, "pairs": []}
-_V3X_EDIT_MSG_SUFFIXES = (".", " .", "..", " ..", "...", " ...")
 
 def _v3x_edit_msg_parse_number(raw, fallback):
     try:
@@ -2201,7 +2133,9 @@ def _v3x_edit_msg_sanitize(cfg):
     }
 
 def _v3x_edit_msg_variant(original, idx):
-    return f"{original}{_V3X_EDIT_MSG_SUFFIXES[idx % len(_V3X_EDIT_MSG_SUFFIXES)]}"
+    # ادیت‌های میانی: به ترتیب یکی از جمله‌های تعیین‌شده به متن اصلی اضافه می‌شود
+    line = _V3X_EDIT_MSG_LINES[idx % len(_V3X_EDIT_MSG_LINES)]
+    return f"{original} {line}"
 
 def _v3x_special_normalize(text):
     s = re.sub(r"\s+", " ", str(text or "").strip().lower())
@@ -2270,10 +2204,8 @@ async def main(page: ft.Page):
 
     # === V3X_TG_PACER_HELPER ===
     async def _v3x_tg_pace(client_obj=None):
-        target_cli = client_obj if client_obj is not None else st.get("client")
-        is_tg = (st.get("platform") == "telegram") or bool(getattr(target_cli, "_is_telegram", False))
-        if is_tg:
-            await asyncio.sleep(0.2)
+        # حداکثر سرعت: هیچ مکثی بین ارسال‌ها در تلگرام اعمال نمی‌شود
+        return
 
     def _active_paths():
         if st.get("platform") == "telegram":
@@ -2425,12 +2357,39 @@ async def main(page: ft.Page):
         return False
 
     async def _special_send_reply(cli, chat_id, msg_id, text):
-        try:
-            r = cli.send_message(chat_id, text, reply_to=msg_id)
-        except TypeError:
-            r = cli.send_message(chat_id, text)
-        if inspect.isawaitable(r):
-            await asyncio.wait_for(r, timeout=10.0)
+        # حداکثر سرعت: فوراً ارسال می‌شود؛ فقط اگر FloodWait/خطای موقت پیش بیاید
+        # به اندازه اعلام‌شده صبر و دوباره تلاش می‌کند تا پاسخ از دست نرود.
+        last_ex = None
+        for attempt in range(6):
+            try:
+                try:
+                    r = cli.send_message(chat_id, text, reply_to=msg_id)
+                except TypeError:
+                    r = cli.send_message(chat_id, text)
+                if inspect.isawaitable(r):
+                    await asyncio.wait_for(r, timeout=10.0)
+                return True
+            except asyncio.CancelledError:
+                raise
+            except Exception as ex:
+                last_ex = ex
+                kind = _v3x_classify_send_error(ex)
+                if kind not in ("flood", "transport429", "conn", "timeout", "not_sent", "server"):
+                    raise
+                if attempt >= 5:
+                    break
+                wait_s = _v3x_extract_flood_seconds(ex) if kind in ("flood", "transport429") else None
+                if wait_s is None:
+                    wait_s = 0.15 if attempt < 2 else 0.4
+                if kind == "conn":
+                    try:
+                        await ensure_online(cli, False)
+                    except Exception:
+                        pass
+                await asyncio.sleep(min(120.0, max(0.05, wait_s)))
+        if last_ex is not None:
+            raise last_ex
+        return True
 
     def _reply_to_id(msg):
         rid = getattr(msg, "reply_to_msg_id", None) or getattr(msg, "reply_to_message_id", None)
@@ -2466,19 +2425,22 @@ async def main(page: ft.Page):
     async def _edit_msg_run(cli, chat_id, msg_id, original, entities=None, heart=False, heart_token=None):
         cfg = _v3x_edit_msg_sanitize(edit_msg_cfg)
         if heart:
-            # قلب رنگی دائمی می‌چرخد و فقط با خاموش کردن تیک (یا پیام جدید در گپ) متوقف می‌شود
+            # قلب رنگی دائمی (در پی‌وی و گپ) می‌چرخد و فقط با خاموش کردن تیک متوقف می‌شود
             base = re.sub(r"[\s❤️🧡💛💚💙💜🖤🤍🤎💖💗💓\ufe0f]+$", "", original).rstrip()
             final_text = f"{base} ❤️" if base else "❤️"
-            interval = cfg["edit_interval_sec"] if cfg["enabled"] else 0.4
             def _heart_variant(idx):
                 return f"{base} {_V3X_HEARTS[idx % len(_V3X_HEARTS)]}" if base else _V3X_HEARTS[idx % len(_V3X_HEARTS)]
             def _heart_still_on():
                 return _heart_active() and st.get("client") is cli
             idx, done, errors = 0, False, 0
-            log("❤️ قلب رنگی شروع شد؛ تا تیکش را خاموش نکنی ادامه دارد", "#10B981")
+            delay = _V3X_HEART_INTERVAL
+            if st.get("heart_started_note") != id(cli):
+                st["heart_started_note"] = id(cli)
+                log("❤️ قلب رنگی شروع شد؛ تا تیکش را خاموش نکنی ادامه دارد", "#10B981")
             try:
                 while _heart_still_on():
-                    await asyncio.sleep(interval)
+                    # اولین قلب بلافاصله (۰٫۰۱ ثانیه بعد از پیام) می‌نشیند
+                    await asyncio.sleep(_V3X_HEART_START_DELAY if idx == 0 else delay)
                     if not _heart_still_on():
                         break
                     try:
@@ -2486,11 +2448,20 @@ async def main(page: ft.Page):
                         idx += 1
                         done = True
                         errors = 0
+                        delay = max(_V3X_HEART_INTERVAL, delay * 0.85)
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as ex:
                         errors += 1
-                        if errors == 1:
+                        wait_s = 0.0
+                        try:
+                            wait_s = float(getattr(ex, "seconds", 0) or 0)
+                        except Exception:
+                            wait_s = 0.0
+                        delay = min(2.0, max(_V3X_HEART_INTERVAL, delay) * 1.6)
+                        if errors <= 2:
                             log(f"❤️ خطای قلب رنگی، ادامه می‌دهد: {ex}", RED_NEON)
-                        await asyncio.sleep(interval)
+                        await asyncio.sleep(min(60.0, max(delay, wait_s)))
             finally:
                 if done:
                     try:
@@ -2504,10 +2475,14 @@ async def main(page: ft.Page):
             for idx in range(max(1, total - 1)):
                 if not _edit_msg_active() or st.get("client") is not cli:
                     break
-                await asyncio.sleep(interval)
+                # اولین ادیت ۰٫۰۱ ثانیه بعد از ارسال پیام؛ ادیت‌های بعدی با فاصله تنظیم‌شده
+                await asyncio.sleep(_V3X_EDIT_START_DELAY if idx == 0 else interval)
                 if not _edit_msg_active() or st.get("client") is not cli:
                     break
-                await _edit_msg_call(cli, chat_id, msg_id, _v3x_edit_msg_variant(original, idx), entities)
+                variant = _v3x_edit_msg_variant(original, idx)
+                if len(variant) > 4000:
+                    break
+                await _edit_msg_call(cli, chat_id, msg_id, variant, entities)
                 done_intermediate = True
         except Exception as ex:
             log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
@@ -2626,7 +2601,7 @@ async def main(page: ft.Page):
                     if enemy_cfg.get("enabled") and norm in ("افزودن انمی", "حذف انمی"):
                         asyncio.create_task(_enemy_command(cli, event, msg, chat_id, msg_id, norm.startswith("افزودن")))
                         return
-                    heart = _heart_active() and bool(getattr(event, "is_group", False))
+                    heart = _heart_active()
                     if not (_edit_msg_active() or heart):
                         return
                     if getattr(msg, "fwd_from", None) is not None or getattr(msg, "via_bot_id", None):
@@ -3281,7 +3256,9 @@ async def main(page: ft.Page):
                         flood_retries += 1
                         if flood_retries > 500 or not _running():
                             return False
-                        await asyncio.sleep(0.15)
+                        # به اندازه‌ای که سرور گفته صبر می‌شود تا تلاش‌های سوخته هدر نروند
+                        _fw_s = _v3x_extract_flood_seconds(ex) or 0.15
+                        await asyncio.sleep(min(120.0, max(0.15, _fw_s)))
                         continue
                     if kind == "timeout":
                         # با random_id ثابت، تلاش مجدد امن است و پیام تکراری ساخته نمی‌شود
@@ -4625,9 +4602,7 @@ async def main(page: ft.Page):
                                 set_ms(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
-                        if use_al and dly == 0:
-                            await asyncio.sleep(wid * 0.03)
+                        # حداکثر سرعت: بدون تاخیر اولیه و بدون مکث بین پیام‌ها
                         try:
                             while st["multi_running"]:
                                 i = box["idx"]
@@ -4640,7 +4615,6 @@ async def main(page: ft.Page):
                                 rt = tgts[rem % n_t]
                                 tx = msgs[(rem // n_t) % n_m]
                                 ok = await send_pipeline_msg(c, peers[rt], rt, tx, reps[rt], rpool if n_t == 1 else None, flood_box, run_mode="multi")
-                                if st.get("platform") == "telegram": await asyncio.sleep(0.2)
                                 if ok:
                                     box["done"] += 1
                                 else:
@@ -4751,16 +4725,13 @@ async def main(page: ft.Page):
                                 set_ts(f"⚡ فعال: {box['done']}/{total}{fail_txt} | سرعت: {rps:.1f}/ث", "#10B981")
 
                     async def _worker(wid: int):
-                        # نوبت‌دهی، فاصله امن و FloodWait مشترک به‌صورت سراسری در send_gate انجام می‌شود
-                        if use_al and dly == 0:
-                            await asyncio.sleep(wid * 0.03)
+                        # حداکثر سرعت: بدون تاخیر اولیه و بدون مکث بین پیام‌ها
                         try:
                             while st["turbo_running"]:
                                 i = box["idx"]
                                 if i >= total: break
                                 box["idx"] = i + 1
                                 ok = await send_pipeline_msg(c, peer, raw_t, txt, rep, rpool, flood_box, run_mode="turbo")
-                                if st.get("platform") == "telegram": await asyncio.sleep(0.2)
                                 if ok:
                                     box["done"] += 1
                                 else:
@@ -6130,7 +6101,7 @@ async def main(page: ft.Page):
                 log("✏️ ادیت پیام روشن شد ✅" if v else "✏️ ادیت پیام خاموش شد", "#10B981" if v else RED_LIGHT)
                 safe_up()
 
-            edit_card, edit_ref = make_toggle("✏️ ادیت خودکار پیام", "هر پیامی که خودت هرجا چت بدهی ادیت می‌شود و ادیت آخر متن اصلی است", bool(cfg["enabled"]), _edit_toggle)
+            edit_card, edit_ref = make_toggle("✏️ ادیت خودکار پیام", "هر پیامی که خودت در پی‌وی یا گپ بفرستی با جمله‌های تعیین‌شده ادیت می‌شود و ادیت آخر متن اصلی است", bool(cfg["enabled"]), _edit_toggle)
 
             async def _save_edit(e):
                 _apply_edit_fields()
@@ -6152,7 +6123,7 @@ async def main(page: ft.Page):
                     _ensure_special_handler(get_client())
                 log("❤️ قلب رنگی روشن شد ✅" if v else "❤️ قلب رنگی خاموش شد", "#10B981" if v else RED_LIGHT)
                 safe_up()
-            heart_card, heart_ref = make_toggle("❤️ قلب رنگی", "فقط در گپ؛ رنگ قلب مثل RGB می‌چرخد تا تیکش را خاموش کنی", bool(cfg["heart_enabled"]), _heart_toggle)
+            heart_card, heart_ref = make_toggle("❤️ قلب رنگی", "در پی‌وی و گپ؛ قلب ساده با رنگ‌های RGB سریع می‌چرخد تا تیکش را خاموش کنی", bool(cfg["heart_enabled"]), _heart_toggle)
 
             # ---- انمی ----
             def _enemy_status_text():
@@ -6253,13 +6224,13 @@ async def main(page: ft.Page):
                 ft.Text("👑 قابلیت‌های ویژه (ویژه آلترا)", size=15, weight=ft.FontWeight.BOLD, color="#F59E0B"),
                 _title("✏️ ادیت پیام"),
                 edit_card,
-                _explain("توضیح: مثال با تعداد ۵، پیامت ۴ بار با تغییر کوچک شبیه متن اصلی ادیت می‌شود و ادیت پنجم دقیقاً متن اصلی خودت است. تعداد و سرعت هیچ سقفی ندارند؛ هرچه فاصله کمتر، ادیت‌ها سریع‌ترند. پیام‌های ارسال چندتایی و توربو ادیت نمی‌شوند."),
+                _explain("توضیح: در پی‌وی و گپ کار می‌کند. هر ادیت متن اصلی + یکی از جمله‌های «خامنه ای کسکشه / خامنه کیری / سلام خ / سلم / دلام ارجیبی» به ترتیب است و ادیت آخر دقیقاً متن اصلی خودت می‌شود. با تعداد ۵، چهار جمله اول می‌آید و ادیت پنجم متن اصلی است؛ اگر می‌خواهی هر ۵ جمله بیاید تعداد را ۶ بگذار. اولین ادیت ۰٫۰۱ ثانیه بعد از ارسال پیام شروع می‌شود و ادیت‌های بعدی با فاصله‌ای که تعیین می‌کنی انجام می‌شوند؛ تعداد و سرعت هیچ سقفی ندارند. پیام‌های ارسال چندتایی و توربو ادیت نمی‌شوند."),
                 ft.Row(spacing=6, controls=[count_in, speed_in]),
                 save_edit_btn,
                 edit_status,
                 _title("❤️ قلب رنگی"),
                 heart_card,
-                _explain("توضیح: وقتی روشن باشد، هر پیامی که در گپ می‌فرستی آخرش یک قلب می‌گیرد و رنگ قلب با ادیت‌های پشت‌سرهم مثل RGB دائمی می‌چرخد و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. سرعتش خودکار و نرم است. روی همه پیام‌های گپ تو هم‌زمان می‌چرخد و هیچ سقفی ندارد. اگر ادیت پیام هم روشن باشد، سرعت همان تنظیمات ادیت پیام استفاده می‌شود."),
+                _explain("توضیح: در پی‌وی و گپ کار می‌کند؛ وقتی روشن باشد، هر پیامی که می‌فرستی بلافاصله (۰٫۰۱ ثانیه بعد) یک قلب ساده می‌گیرد و رنگ قلب با سرعت زیاد و یکدست مثل RGB دائمی می‌چرخد و تمام نمی‌شود؛ فقط وقتی متوقف می‌شود که تیک قلب رنگی را خاموش کنی، آن‌وقت قلب قرمز می‌ماند. اگر سرور خطای فلو‌ویت بدهد خودکار کمی صبر می‌کند و ادامه می‌دهد. روی همه پیام‌های تو هم‌زمان می‌چرخد و هیچ سقفی ندارد."),
                 _title("⚔️ انمی"),
                 enemy_card,
                 _explain("توضیح: در گپ روی پیام طرف ریپلای کن و بنویس «افزودن انمی»؛ برنامه روی پیام خودت ریپلای می‌زند، می‌نویسد انمی مشخص شد و آیدی طرف را نشان می‌دهد. در پی‌وی بدون ریپلای هم می‌توانی بنویسی. برای حذف، روی پیام طرف ریپلای کن و بنویس «حذف انمی» تا برنامه بگوید انمی حذف شد و آیدی را نشان دهد. بعد از آن هر پیامی که انمی در گپ یا پی‌وی بدهد، برنامه روی پیامش ریپلای می‌زند و یکی از پیام‌های ذخیره‌شده زیر را می‌گوید. به تک‌تک پیام‌هایش جواب داده می‌شود، حتی اگر تندتند پیام بدهد؛ هیچ سقفی ندارد."),
