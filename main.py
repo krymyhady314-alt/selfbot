@@ -2273,7 +2273,8 @@ def _v3x_extract_sent_id(res, rand_id=None):
 
 
 def _v3x_special_normalize(text):
-    s = re.sub(r"\s+", " ", str(text or "").strip().lower())
+    s = str(text or "").replace("ي", "ی").replace("ك", "ک").replace("\u200c", " ")
+    s = re.sub(r"\s+", " ", s.strip().lower())
     return s.strip(" .!؟?،,؛;:")
 
 
@@ -2530,14 +2531,14 @@ async def main(page: ft.Page):
         target = st["entity_cache"].get(str(chat_id), chat_id)
         makers = []
         if entities:
-            makers.append(lambda t=target: fn(t, msg_id, text, formatting_entities=entities))
-        makers.append(lambda t=target: fn(t, msg_id, text))
+            makers.append((lambda t=target: fn(t, msg_id, text, formatting_entities=entities), target is not chat_id))
+        makers.append((lambda t=target: fn(t, msg_id, text), target is not chat_id))
         if target is not chat_id:
             if entities:
-                makers.append(lambda: fn(chat_id, msg_id, text, formatting_entities=entities))
-            makers.append(lambda: fn(chat_id, msg_id, text))
+                makers.append((lambda: fn(chat_id, msg_id, text, formatting_entities=entities), False))
+            makers.append((lambda: fn(chat_id, msg_id, text), False))
         last_err = None
-        for make in makers:
+        for make, is_cached in makers:
             try:
                 r = make()
                 if inspect.isawaitable(r):
@@ -2546,6 +2547,11 @@ async def main(page: ft.Page):
             except TypeError as ex:
                 last_err = ex
                 continue
+            except Exception as ex:
+                last_err = ex
+                if is_cached:
+                    continue
+                raise
         if last_err is not None:
             raise last_err
         return False
@@ -2610,6 +2616,41 @@ async def main(page: ft.Page):
 
     async def _edit_msg_run(cli, chat_id, msg_id, original, entities=None, heart=False, heart_token=None):
         cfg = _v3x_edit_msg_sanitize(edit_msg_cfg)
+        do_edit = bool(cfg.get("enabled")) and st.get("plan") == "ultra"
+        if do_edit and not heart:
+            pass
+        elif do_edit and heart:
+            # اگر همزمان ادیت پیام و قلب رنگی روشن باشند، اول ادیت پیام اجرا می‌شود و بعد قلب رنگی شروع می‌شود
+            total, interval = cfg["edit_count"], cfg["edit_interval_sec"]
+            done_intermediate = False
+            def _edit_alive_both():
+                return _edit_msg_active() and st.get("client") is cli
+            try:
+                for idx in range(max(1, total - 1)):
+                    if not _edit_alive_both():
+                        break
+                    if idx > 0 and interval > 0:
+                        await asyncio.sleep(interval)
+                    elif idx == 0 and _V3X_EDIT_START_DELAY > 0:
+                        await asyncio.sleep(_V3X_EDIT_START_DELAY)
+                    if not _edit_alive_both():
+                        break
+                    variant = _v3x_edit_msg_variant(original, idx)
+                    if len(variant) > 4000:
+                        break
+                    await _edit_msg_call(cli, chat_id, msg_id, variant, None)
+                    done_intermediate = True
+            except Exception as ex:
+                log(f"✏️ ادیت پیام متوقف شد: {ex}", RED_NEON)
+            finally:
+                if done_intermediate:
+                    try:
+                        if interval > 0:
+                            await asyncio.sleep(interval)
+                        await _edit_msg_call(cli, chat_id, msg_id, original, entities)
+                        st["edit_msg_done"] = int(st.get("edit_msg_done", 0)) + 1
+                    except Exception:
+                        pass
         if heart:
             # قلب رنگی دائمی (در پی‌وی و گپ) با سرعت کنترل‌شده می‌چرخد و فقط با خاموش کردن تیک متوقف می‌شود
             base = re.sub(r"[\s❤️🧡💛💚💙💜🖤🤍🤎💖💗💓\ufe0f]+$", "", original).rstrip()
@@ -2765,7 +2806,8 @@ async def main(page: ft.Page):
                 if not mine:
                     if not st.get("my_ids"):
                         await get_my_ids(cli)
-                    mine = str(getattr(orig, "sender_id", "")) in {str(x) for x in st.get("my_ids", set())}
+                    orig_sid = getattr(orig, "sender_id", None) or _v3x_mark_peer_id(getattr(orig, "from_id", None))
+                    mine = str(orig_sid or "") in {str(x) for x in st.get("my_ids", set())}
                 if not mine:
                     return
             await _special_send_reply(cli, chat_id, msg_id, pair["response"])
@@ -3121,12 +3163,12 @@ async def main(page: ft.Page):
                 asyncio.create_task(get_my_ids(cli))
             if _v3x_conn_phase(cli) != "ok":
                 asyncio.create_task(_ensure_fast_conn(cli))
-            # شروع حلقه پالس سریع (هر ۲ ثانیه) تا سرور آپدیت‌ها را ۶۰ ثانیه نگه ندارد
+            # شروع حلقه پالس سریع (هر ۱.۵ ثانیه، غیرمسدودکننده) تا سوکت هیچ‌وقت نخوابد
             pt = st.get("_special_pulse_task")
             if pt is None or pt.done():
                 async def _special_pulse_loop():
                     while True:
-                        await asyncio.sleep(2.0)
+                        await asyncio.sleep(1.5)
                         try:
                             if not _special_any_active() or st.get("plan") != "ultra":
                                 continue
@@ -3136,7 +3178,7 @@ async def main(page: ft.Page):
                             if cur_c is None:
                                 continue
                             if _v3x_conn_phase(cur_c) != "ok":
-                                await _ensure_fast_conn(cur_c)
+                                asyncio.create_task(_ensure_fast_conn(cur_c))
                                 continue
                             _ensure_special_handler(cur_c)
                             _v3x_ensure_client_loops(cur_c)
@@ -3155,7 +3197,10 @@ async def main(page: ft.Page):
                             if ping_cls is not None:
                                 _snd = getattr(raw_c, "_sender", None)
                                 if _snd is not None and callable(getattr(_snd, "send", None)):
-                                    await _snd.send(ping_cls(ping_id=random.getrandbits(63)))
+                                    # بدون await تا اگر یک پینگ گم شد حلقه پالس هرگز قفل نشود
+                                    _ft = _snd.send(ping_cls(ping_id=random.getrandbits(63)))
+                                    if inspect.isawaitable(_ft):
+                                        asyncio.create_task(_ft)
                         except asyncio.CancelledError:
                             break
                         except Exception:
